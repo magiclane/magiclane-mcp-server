@@ -1,0 +1,44 @@
+# Source files (dist/ is shipped)
+src/
+
+# Tests
+test/
+coverage/
+vitest.config.ts
+
+# Development configs
+.vscode/
+.env
+.env.*
+!.env.example
+tsconfig.test.json
+eslint.config.js
+.prettierrc
+.prettierignore
+cspell.config.json
+rollup.config.js
+
+# Documentation (README is included by default)
+docs/
+CLAUDE.md
+AGENTS.md
+CHANGELOG.md
+
+# Build artifacts
+*.tsbuildinfo
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Misc
+*.log
+*.map.js
+.DS_Store
+Thumbs.db

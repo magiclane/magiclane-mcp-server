@@ -1,0 +1,63 @@
+{
+  "manifest_version": "0.2",
+  "name": "magiclane-mcp-server",
+  "display_name": "Magic Lane Maps MCP",
+  "version": "1.0.0",
+  "description": "Geospatial MCP server providing location search, route planning, isochrone analysis, and map rendering powered by Magic Lane's global mapping technology.",
+  "long_description": "The Magic Lane MCP Server enables AI agents to become geospatially intelligent assistants, capable of providing navigation guidance for pedestrians, cyclists, and drivers. Built on Magic Lane's advanced mapping and routing technology with global map data.",
+  "author": {
+    "name": "Magic Lane International B.V.",
+    "url": "https://www.magiclane.com"
+  },
+  "homepage": "https://developer.magiclane.com/docs",
+  "documentation": "https://developer.magiclane.com/docs/guides/category/mcp-server",
+  "server": {
+    "type": "node",
+    "entry_point": "dist/map-server.esm.js",
+    "mcp_config": {
+      "command": "/usr/bin/env",
+      "args": ["node", "${__dirname}/dist/map-server.esm.js"],
+      "env": {
+        "MAGICLANE_API_KEY": "${user_config.api_key}"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "magiclane-location_search",
+      "description": "Search for addresses, coordinates, and points of interest (POIs) using intelligent geocoding with category filtering."
+    },
+    {
+      "name": "magiclane-route_planner",
+      "description": "Generate optimized routes between multiple waypoints with support for car, bike, and pedestrian modes, plus dynamic POI integration."
+    },
+    {
+      "name": "magiclane-isochrone_calculator",
+      "description": "Calculate reachability polygons showing areas accessible within specific time or distance constraints from any location."
+    },
+    {
+      "name": "magiclane-route_render",
+      "description": "Render calculated routes and isochrones as visual map images for immediate geographical context."
+    }
+  ],
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "Magic Lane API Key",
+      "description": "Your Magic Lane API key for authentication. Get one free at https://developer.magiclane.com/api/register",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/magiclane/magiclane-mcp-server.git"
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=22.0.0"
+    }
+  }
+}

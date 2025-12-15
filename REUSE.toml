@@ -1,0 +1,12 @@
+version = 1
+
+SPDX-PackageName = "magiclane-mcp-server"
+SPDX-PackageSupplier = "magiclane-developer@users.noreply.github.com"
+SPDX-PackageDownloadLocation = "https://github.com/magiclane/magiclane-mcp-server"
+SPDX-PackageComment = "The Magic Lane Model Context Protocol (MCP) Server is a geospatially intelligent assistant."
+
+[[annotations]]
+path = "**"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025 Magic Lane International B.V. <info@magiclane.com>"
+SPDX-License-Identifier = "Apache-2.0"
