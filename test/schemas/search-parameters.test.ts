@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -9,16 +9,14 @@ import { SearchParametersSchema } from '../../src/schemas/search-parameters.js';
 describe('Search Parameters Schema', () => {
   it('should validate valid search parameters', () => {
     const validSearchParams = {
-      type: 'free_text',
       text: 'Paris',
       reference_location: {
         location_text: 'France',
       },
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
       poi_categories: ['accommodation', 'food&drink'],
-      target: ['pois'],
+      target: 'cities',
     };
 
     const result = SearchParametersSchema.safeParse(validSearchParams);
@@ -36,23 +34,22 @@ describe('Search Parameters Schema', () => {
       reference_location: {
         location_text: 'United Kingdom',
       },
+      target: 'cities',
     };
 
     const result = SearchParametersSchema.safeParse(minimalParams);
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.type).toBe('free_text');
       expect(result.data.locale).toBe('en');
-      expect(result.data.max_results).toBe(5);
-      expect(result.data.estimate_hno).toBe(true);
+      expect(result.data.limit).toBe(5);
     }
   });
 
   it('should reject invalid search parameters', () => {
     const invalidParams = {
       text: '', // Empty text should fail
-      max_results: -1, // Negative should fail
+      limit: -1, // Negative should fail
       locale: 'invalid_locale',
     };
 
@@ -71,7 +68,8 @@ describe('Search Parameters Schema', () => {
         coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
       poi_categories: ['food&drink'],
-      max_results: 10,
+      target: 'pois',
+      limit: 10,
     };
 
     const result = SearchParametersSchema.safeParse(paramsWithCoords);
@@ -87,7 +85,7 @@ describe('Search Parameters Schema', () => {
   it('should validate search parameters with target and categories', () => {
     const paramsWithTargets = {
       text: 'coffee shop',
-      target: ['pois', 'addresses'],
+      target: 'pois',
       poi_categories: ['food&drink'],
       reference_location: {
         location_text: 'New York',
@@ -98,8 +96,7 @@ describe('Search Parameters Schema', () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.target).toBeInstanceOf(Array);
-      expect(result.data.target).toHaveLength(2);
+      expect(typeof result.data.target).toBe('string');
       expect(result.data.poi_categories).toHaveLength(1);
     }
   });

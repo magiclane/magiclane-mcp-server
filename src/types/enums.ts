@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -8,16 +8,12 @@ import { z } from 'zod';
 // === SEARCH ENUMS ===
 
 /**
- * Available search types for location queries
- */
-export const SearchType = z.enum(['free_text']);
-
-/**
  * Target types for search results
  * - pois: Points of Interest (businesses, landmarks, etc.)
  * - addresses: Specific addresses and locations
+ * - cities: Cities, districts, and communities
  */
-export const TargetType = z.enum(['pois', 'addresses']);
+export const TargetType = z.enum(['pois', 'addresses', 'cities']);
 
 /**
  * Point of Interest categories for filtered searches
@@ -64,17 +60,17 @@ export const TransportType = z.enum(['car', 'lorry', 'truck', 'pedestrian', 'bik
  * Route optimization strategies
  * - fastest: Minimize travel time
  * - shortest: Minimize distance
- * - eco: Optimize for fuel efficiency
+ * - economic: Optimize for fuel efficiency
  * - scenic: Prefer scenic routes
  */
-export const RoutingType = z.enum(['fastest', 'shortest', 'eco', 'scenic']);
+export const RoutingType = z.enum(['fastest', 'shortest', 'economic', 'scenic']);
 
 /**
  * Geometry format for route responses
  * - lineString: GeoJSON LineString format
  * - polyline: Encoded polyline format
  */
-export const GeometryType = z.enum(['lineString', 'polyline']);
+export const GeometryFormat = z.enum(['lineString', 'polyline']);
 
 /**
  * Route features to avoid during calculation
@@ -103,33 +99,61 @@ export const StopPreference = z.enum([
 // === ROUND TRIP / ISOCHRONE ENUMS ===
 
 /**
+ * Transport mode detailed profiles for specialized routing
+ *
+ * - road / cross / city / mountain: for bike transport mode. Default value is 'city'
+ * - road_pedelec / cross_pedelec / city_pedelec / mountain_pedelec: for bike transport mode with eBike pedelec tuning
+ * - hike / walk: for pedestrian transport mode. Default value is 'walk'
+ */
+export const ProfilePreference = z.enum([
+  'road',
+  'cross',
+  'city',
+  'mountain',
+  'road_pedelec',
+  'cross_pedelec',
+  'city_pedelec',
+  'mountain_pedelec',
+  'hike',
+  'walk',
+]);
+
+/**
+ * Fuel types for vehicle routing
+ * - electric: Electric vehicles (enables EV routing with charging station stops)
+ * - petrol: Gasoline/petrol vehicles
+ * - diesel: Diesel vehicles
+ * - lpg: LPG (Liquefied Petroleum Gas) vehicles
+ */
+export const FuelType = z.enum(['electric', 'petrol', 'diesel', 'lpg']);
+
+// === ROUND TRIP ENUMS ---
+
+/**
  * Transport modes available for round trip calculations
  */
 export const RoundTripTransportType = z.enum(['car', 'bike', 'pedestrian']);
 
-/**
- * Penalty types for route optimization algorithms
- */
-export const PenaltyType = z.enum(['no penalty', 'multiple penalty', 'penalty per link']);
+// === RENDERING ENUMS ---
 
 /**
- * Optimization types for round trip routes
+ * Render type enumeration
  */
-export const RoundTripType = z.enum(['fastest', 'shortest', 'eco']);
+export const RenderType = z.enum(['routing', 'isochrone', 'round_trip', 'static_map']);
 
 /**
- * Range measurement types for isochrone calculations
- * - distance: Calculate based on travel distance
- * - time: Calculate based on travel time
+ * Output render format enumeration
  */
-export const RangeType = z.enum(['distance', 'time']);
+export const RenderFormat = z.enum(['image/png', 'image/jpeg', 'image/webp']);
+
+// === GEOfENCE ENUMS ---
 
 /**
- * Units for distance-based range calculations
+ * Geofence shape types
  */
-export const DistanceRangeUnits = z.enum(['meters', 'kilometers']);
+export const GeofenceFormat = z.enum(['polygon', 'circle', 'rectangle']);
 
 /**
- * Units for time-based range calculations
+ * Geofence operation types
  */
-export const TimeRangeUnits = z.enum(['seconds', 'minutes', 'hours']);
+export const GeofenceOperation = z.enum(['create', 'read', 'update', 'delete', 'check_point']);

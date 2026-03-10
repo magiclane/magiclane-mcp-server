@@ -7,18 +7,28 @@ The **Magic Lane Model Context Protocol (MCP) Server** enables any AI agent or a
 Built on top of **Magic Lane's advanced mapping and routing technology**, this TypeScript-based MCP server empowers AI agents to:
 
 - Understand and process geospatial data,
-- Interpret user intent in a spatial context, and
+- Interpret user intent in a spatial context,
 - Deliver accurate, contextually relevant navigation guidance.
 
-By leveraging **Magic Lane's global map data** and **real-time geospatial intelligence**, the MCP Server enables deeply personalized navigation and trip-planning experiences through four core tools:
+By leveraging **Magic Lane's global map data** and **real-time geospatial intelligence**, the MCP Server enables deeply personalized navigation and trip-planning experiences through core tools:
 
 - **Intelligent Search** - Find addresses, points of interest (POIs), or coordinates with intelligent search capabilities and POI category filtering.
 
 - **Smart Routing** - Generate optimized routes between multiple waypoints with support for various transport modes, route preferences, and dynamic POI integration.
 
-- **Route Visualization** - Create visual map images of calculated routes for immediate geographical context and presentation.
+- **Round Trip Planning** - Create circular routes that start and end at the same location, perfect for jogging routes, cycling loops, or delivery runs.
 
-- **Isochrone Analysis** - Calculate reachability polygons showing areas accessible within specific time or distance constraints, with optional visual rendering.
+- **Reverse Geocoding** - Convert geographic coordinates into detailed address information including street name, city, state, country, and postal code.
+
+- **Isochrone Analysis** - Calculate reachability polygons showing areas accessible within specific time or distance constraints.
+
+- **Route Visualization** - Create visual map images of calculated routes, isochrones, and round trips for immediate geographical context and presentation.
+
+- **Geofence Management** - Create, manage, and query geographic boundaries for asset monitoring, location-based alerts, and spatial analysis with support for polygons, circles, and rectangles.
+
+The map functionalities can be visualized as high-quality map images through our new beta feature:
+
+- **Static Map Rendering** - Generate custom map views with markers, bounding boxes, or location-centered areas without route calculation, complementing route visualization for routes, isochrones, and round trips.
 
 Together, these capabilities enable AI agents to act as **true geospatial copilots** - understanding spatial context, anticipating user needs, and optimizing every journey with precision and ease.
 
@@ -214,20 +224,20 @@ The **Routing Planner Tool** generates optimized routes between multiple points 
 
 #### Input Parameters
 
-|        Parameter         |  Type   |    Default     | Description                                                                                                                        |
-| :----------------------: | :-----: | :------------: | ---------------------------------------------------------------------------------------------------------------------------------- |
-|     `transport_mode`     | string  |    `"car"`     | Transport type (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public transport`)                                                 |
-|      `routing_type`      | string  |  `"fastest"`   | Optimization type (`fastest`, `shortest`, `eco`, `scenic`)                                                                         |
-|         `origin`         | string  |       -        | Start location (name or coordinates)                                                                                               |
-|      `destination`       | string  |       -        | End location (name or coordinates)                                                                                                 |
-|         `avoid`          |  array  |      `[]`      | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                   |
-|        `details`         | string  |    `"full"`    | Response detail level (`full`, `path`, `timedistance`)                                                                             |
-|    `number_of_routes`    | number  |      `1`       | Number of routes (1-3 car/bike; <= 11 public transport)                                                                            |
-|     `fitness_factor`     | number  |     `0.5`      | Bike / pedestrian terrain preference (0-1)                                                                                         |
-|    `emergency_status`    | boolean |    `false`     | Enable emergency vehicle mode                                                                                                      |
-|        `language`        | string  |     `"en"`     | Output language                                                                                                                    |
-| `intermediate_waypoints` |  array  |      `[]`      | List of stops between start and end. Order determines route generation. Each waypoint defines specific preferences and constraints |
-|        `geometry`        | string  | `"lineString"` | Route geometry type                                                                                                                |
+|        Parameter         |  Type   |   Default   | Description                                                                                                                                                                                                                                               |
+| :----------------------: | :-----: | :---------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|       `transport`        | string  |   `"car"`   | Transport type (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                  |
+|          `type`          | string  | `"fastest"` | Optimization type (`fastest`, `shortest`, `economic`, `scenic`)                                                                                                                                                                                           |
+|         `origin`         | string  |      -      | Start location (name or coordinates)                                                                                                                                                                                                                      |
+|      `destination`       | string  |      -      | End location (name or coordinates)                                                                                                                                                                                                                        |
+| `intermediate_waypoints` |  array  |    `[]`     | List of stops between start and end. Order determines route generation. Each waypoint defines specific preferences and constraints                                                                                                                        |
+|         `avoid`          |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                          |
+|        `vehicle`         | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details |
+|        `details`         | string  |  `"full"`   | Response detail level (`full`, `basic`)                                                                                                                                                                                                                   |
+|    `number_of_routes`    | number  |     `1`     | Number of routes (1-3 car/bike; <= 11 public transport)                                                                                                                                                                                                   |
+|     `fitness_factor`     | number  |    `0.5`    | Bike / pedestrian terrain preference (0-1)                                                                                                                                                                                                                |
+|    `emergency_status`    | boolean |   `false`   | Enable emergency vehicle mode                                                                                                                                                                                                                             |
+|        `language`        | string  |   `"en"`    | Output language                                                                                                                                                                                                                                           |
 
 #### Intermediate Waypoint Structure
 
@@ -255,6 +265,10 @@ The **Routing Planner Tool** generates optimized routes between multiple points 
   - "Find the fastest route from St. John Ambulance Station, Westminster to General Hospital, avoiding traffic and roadblocks."
   - "Calculate the quickest route for emergency services from Fire Station 23 to the reported incident at Pike Place Market."
 
+- **Electric Vehicle Routing**
+  - "I'm driving a Tesla Model 3 with 60% battery from San Francisco to Los Angeles. Find the optimal route with necessary charging stops, ensuring I arrive with at least 20% charge."
+  - "Calculate a route for my electric van (80 kWh battery, 250km range) from Berlin to Prague with fast-charging stops along the way."
+
 ## 3. Isochrone Calculator
 
 The **Isochrone Calculator Tool** provides spatial analysis to determine all areas reachable from a reference point within specific travel time or distance constraints using the using the [Magic Lane Isochrones REST API](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/isochrones-api). This enables AI systems to analyze accessibility zones, service coverage areas, and reachability studies.
@@ -263,7 +277,6 @@ The **Isochrone Calculator Tool** provides spatial analysis to determine all are
 
 - Calculate reachability polygons based on time or distance constraints
 - Support for multiple transport modes (walking, cycling, driving, public transport)
-- Optional visual rendering of isochrone polygons as map images
 - Departure location resolution through coordinates or geocoding
 - Multi-range analysis for complex accessibility studies
 
@@ -272,11 +285,10 @@ The **Isochrone Calculator Tool** provides spatial analysis to determine all are
 |    Parameter     |  Type  |   Default   | Description                                                                                      |
 | :--------------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
 | `transport_mode` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
-|  `routing_type`  | string | `"fastest"` | Routing type (`fastest`, `shortest`, `eco`, `scenic`)                                            |
+|  `routing_type`  | string | `"fastest"` | Routing type (`fastest`, `shortest`, `economic`, `scenic`)                                       |
 |   `departure`    | string |      -      | Starting point location (name or coordinates)                                                    |
 |     `ranges`     | array  |      -      | Range list (meters if routing type is `shortest`, seconds if routing type is `fastest`)          |
 |     `avoid`      | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
-| `fitness_factor` | number |    `0.5`    | Fitness factor for bike/pedestrian routing. Value within range [0, 1]                            |
 |    `language`    | string |   `"en"`    | Result language (ISO 3166-1_3 or ISO 3166-1_2)                                                   |
 
 #### Example Prompts
@@ -285,20 +297,168 @@ The **Isochrone Calculator Tool** provides spatial analysis to determine all are
 - "Display all areas within a 10-minute walk from Atlantic Avenue-Barclays Center Station in Brooklyn."
 - "Display the 1-hour driving catchment area from the proposed warehouse location in Frankfurt."
 
-## 4. Renderer
+## 4. Round Trip Planner
 
-The **Renderer Tool** generates visual map images of calculated routes using the Magic Lane rendering service. This tool provides immediate geographical context by creating images that display the route path overlaid on a map.
+The **Round Trip Planner Tool** generates circular routes that start and end at the same location. This tool is perfect for creating exploration routes, cycling loops, jogging paths, and delivery runs.
+
+**Key Features:**
+
+- Circular routes with guaranteed return to starting point
+- Time-based or distance-based route generation
+- Support for multiple transport modes (walking, cycling, driving)
+- Terrain and hill skip preferences for cyclists
+- Customizable route length and complexity
+
+#### Input Parameters
+
+|    Parameter     |  Type  |   Default   | Description                                                                                      |
+| :--------------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
+| `transport_mode` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
+|  `routing_type`  | string | `"fastest"` | Routing type (`fastest` or `shortest`)                                                           |
+|   `departure`    | string |      -      | Starting point location (name or coordinates) - also the return destination                      |
+|     `range`      | number |      -      | Route range (meters if routing type is `shortest`, seconds if routing type is `fastest`)         |
+|     `avoid`      | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
+|  `random_seed`   | number |     `0`     | Seed for route generation reproducibility                                                        |
+|    `language`    | string |   `"en"`    | Result language (ISO 3166-1)                                                                     |
+
+#### Example Prompts
+
+- **Fitness & Recreation**
+  - "Create a 10km jogging loop starting from Central Park."
+  - "Design a 90-minute bike ride loop from Stephansplatz."
+- **Tourism & Exploration**
+  - "Generate a 45-minute walking loop from the Eiffel Tower."
+  - "Plan a 2-hour walking loop starting from Times Square."
+
+- **Cycling Routes**
+  - "Create a 25km bike loop from Whistler Village, avoiding highways."
+  - "Design a 1-hour cycling loop from Golden Gate Park using the shortest route."
+
+## 5. Reverse Geocoding
+
+The **Reverse Geocoding Tool** converts geographic coordinates or areas into detailed address information using the [Magic Lane Reverse Geocoding REST API](https://developer.magiclane.com/docs/cloud-rest-api/guides/locations-search/reverse-geocode-api). This tool provides comprehensive address components for various spatial queries.
+
+**Key Features:**
+
+- Point-to-address conversion for specific coordinates
+- Search around a point, within an area, or along a path
+- Returns multiple address results with distance ranking
+- Includes administrative hierarchy (settlement, city, county, state, country)
+- Identifies nearby points of interest
+
+#### Input Parameters
+
+| Parameter  |  Type  | Default | Description                                                                                                                                                                                                                                              |
+| :--------: | :----: | :-----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    `at`    | object |    -    | Specific coordinate point [longitude, latitude] for address lookup                                                                                                                                                                                       |
+|    `in`    | object |    -    | Area definition using a rectangular area defined by `east`, `west`, `north`, `south` boundaries, circular area defined by `center` coordinates and `radius` in meters or a custom area defined by polyline string or coordinate array (minimum 3 points) |
+|  `along`   | object |    -    | Path definition (encoded polyline or coordinates) with radius (in meters) to find addresses along                                                                                                                                                        |
+|  `limit`   | number |   `5`   | Maximum number of results to return                                                                                                                                                                                                                      |
+| `language` | string | `"en"`  | Result language (ISO 3166-1)                                                                                                                                                                                                                             |
+
+#### Example Prompts
+
+- "What's the address at coordinates 51.5074, -0.1278?"
+- "Find all addresses within a 500-meter radius of the Brandenburg Gate."
+
+## 6. Geofence Manager
+
+The **Geofence Manager Tool** provides comprehensive geofence operations for defining and managing geographic boundaries, enabling location-based services and asset monitoring. This tool supports creating, retrieving, updating, deleting geofences, and checking if points fall within defined boundaries.
+
+**Key Features:**
+
+- Create geofences with polygon, circle, or rectangle geometries
+- Query geofences by ID, within bounding boxes, or by proximity to a point
+- Update geofence properties (name, keywords)
+- Delete geofences by ID
+- Check if specific coordinates fall inside geofences
+- Support for custom metadata and tags
+
+#### Operations & Parameters
+
+**Create Operation** - Create one or more geofences with the following parameters:
+
+|   Parameter    |  Type  | Default | Description                                                          |
+| :------------: | :----: | :-----: | -------------------------------------------------------------------- |
+|      `id`      | string |    -    | Custom identifier (auto-generated if not provided)                   |
+|     `name`     | string |    -    | Human-readable name                                                  |
+|   `keywords`   | array  |   []    | Tags for search and filtering                                        |
+|  `properties`  | object |    -    | Additional custom metadata                                           |
+| `geojson_type` | string |    -    | Geometry type: `polygon`, `circle`, or `rectangle`                   |
+| `geojson_area` | object |    -    | Area definition (polygon coordinates, circle center/radius, or bbox) |
+
+**Read Operation** - Retrieve one or more geofences with the following parameters:
+
+|    Parameter     |  Type  | Default | Description                                                      |
+| :--------------: | :----: | :-----: | ---------------------------------------------------------------- |
+|  `geofence_ids`  | array  |    -    | Array of geofence IDs to retrieve                                |
+|  `box_limited`   | object |    -    | Bounding box filter (north, south, east, west)                   |
+| `proximity_area` | object |    -    | Search geofences near a point (reference_point, distance, limit) |
+
+**Update Operation** - Modify properties of an existing geofence with the following parameters:
+
+|   Parameter   |  Type  | Default | Description                                |
+| :-----------: | :----: | :-----: | ------------------------------------------ |
+| `geofence_id` | string |    -    | ID of geofence to update                   |
+|    `name`     | string |    -    | Human-readable name to update the geofence |
+|  `keywords`   | array  |   []    | Updated keywords/tags for geofence area    |
+
+**Delete Operation** - Remove one or more geofences with the following parameters:
+
+|   Parameter    | Type  | Default | Description                     |
+| :------------: | :---: | :-----: | ------------------------------- |
+| `geofence_ids` | array |    -    | Array of geofence IDs to delete |
+
+**Check Point Operation** - Determine if coordinates fall within geofences with the following parameters:
+
+|   Parameter    | Type  | Default | Description                                                 |
+| :------------: | :---: | :-----: | ----------------------------------------------------------- |
+| `geofence_ids` | array |    -    | Array of geofence IDs to check against                      |
+|    `points`    | array |    -    | Array of locations to test (coordinates or location search) |
+
+#### Example Prompts
+
+- **Asset Monitoring & Tracking**
+  - "Create a circular geofence with 500m radius around our warehouse at 123 Main Street, Chicago."
+  - "Is the delivery vehicle at coordinates 40.7589, -73.9851 inside of Main Street zone geofence?"
+
+- **Restricted Area Management**
+  - "Create a rectangular 'construction-zone-1' geofence covering downtown Seattle bounded by these coordinates: north 47.6205, south 47.5990, east -122.3250, west -122.3450."
+  - "Update the 'construction-zone-1' geofence to include 'temporary' and 'high-priority' keywords."
+
+- **Service Area & Delivery Zones**
+  - "Create three circular delivery zone geofences: 'berlin-warehouse-1' at coordinates 13.3777, 52.5163 with 2km radius, 'berlin-warehouse-2' at 13.4050, 52.5200 with 1.5km radius, and 'berlin-warehouse-3' at 13.3888, 52.5170 with 2.5km radius."
+  - "Show me all geofences within 2km of Brandenburg Gate at coordinates 13.3777, 52.5163."
+  - "Retrieve all geofences with IDs: 'zone-premium-01', 'zone-premium-02', and 'zone-premium-03' that are tagged with 'premium-service'."
+
+- **Location-Based Alerts**
+  - "Delete the temporary event geofences with IDs: 'summer-festival-2025-main', 'summer-festival-2025-parking', and 'summer-festival-2025-stage' now that the event is over."
+  - "List all geofences within the bounding box covering Manhattan: north 40.8820, south 40.7006, east -73.9070, west -74.0479."
+  - "Find all geofences near Times Square within 1000 meters and show their names and keywords."
+
+## 7. Renderer
+
+The **Renderer Tool** generates visual map images of calculated routes, isochrones, round trips, and static maps using the Magic Lane rendering service. This tool provides immediate geographical context by creating images that display geographic data overlaid on maps.
 
 #### Key Features:
 
-- Visual route/isochrone representation as PNG (default, supports transparency), JPEG, or WebP (modern, efficient)
+- Visual route/isochrone/round-trip representation as PNG (default), JPEG, or WebP format (modern, efficient)
 - Automatic viewport calculation for optimal map framing
-- Support for all transport modes and route types
+- Static map generation with custom bounding boxes or location-centered views
 - Embedded in MCP client as base64-encoded images
 
 #### Input Parameters
 
-Uses the same parameters as the **Route Planner** and **Isochrone Calculator** tools.
+**Routing, Isochrone, and Round Trip:** Uses the same parameters as their respective calculation tools to render calculated routes with full path visualization, reachability polygons as colored areas, or circular routes with start/end point.
+
+**Static Map:**
+
+|     Parameter     |  Type  | Default | Description                                        |
+| :---------------: | :----: | :-----: | -------------------------------------------------- |
+|      `width`      | number |  `800`  | Image width in pixels (200-2000)                   |
+|     `height`      | number |  `600`  | Image height in pixels (200-2000)                  |
+|     `corners`     | array  |    -    | Bounding box as [minLon, minLat, maxLon, maxLat]   |
+| `around_location` | object |    -    | Reference location with distance for centered view |
 
 #### Example Prompts
 
@@ -307,10 +467,20 @@ Uses the same parameters as the **Route Planner** and **Isochrone Calculator** t
 
 ![Route representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/route.png?raw=true)
 
+- **Round Trip representation**
+  - Visualize a 5.5km jogging route starting from the Rijksmuseum in Amsterdam.
+
+![Round trip representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/round-trip.png?raw=true)
+
 - **Isochrone representation**
   - Please display a map of Paris with a 15-minute walking isochrone.
 
 ![Isochrone representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/isochrone.png?raw=true)
+
+- **Static Map representation**
+  - Display a wide view of Miami, including beach and the Art Deco Historic District.
+
+![Static map representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/static-map.png?raw=true)
 
 ---
 

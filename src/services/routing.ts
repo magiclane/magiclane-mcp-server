@@ -1,95 +1,107 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
-
-import type { RoutingAPIResponse, RoutingParameters, RoutingResponse } from '../schemas/routing-parameters.js';
-import type { WaypointResponse } from '../schemas/search-parameters.js';
-import { fetchApiResponse, wrapError } from '../utils/requests.js';
+import type {
+  Instruction,
+  RouteResponse,
+  RoutingAPIResponse,
+  RoutingParameters,
+  RoutingResponse,
+  RoutingResult,
+} from '../schemas/routing-parameters.js';
+import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
 import { getStopsAlongRouteSearch } from './search-along-route.js';
 import { getFirstSearchResult } from './search.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { getRenderedFrame } from './map-rendering.js';
-import type { AxiosResponse } from 'axios';
-
-/**
- * Base URL for the MagicLane routing API service
- * @constant {string}
- */
-const ML_ROUTING_URL = 'https://api.magiclane.net/api/v1/routing';
-
-/** Geometry format types for route responses */
-type GeometryFormat = 'lineString' | 'polyline';
-
-/** Instruction structure from the routing API */
-interface APIInstruction {
-  id: number;
-  distance: number;
-  time: number;
-  point: number;
-  heading: number;
-  turn: string;
-  follow: string;
-  street: string[];
-}
+import { getRenderedPath } from './static-map-render.js';
+import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
+import { API_ENDPOINTS, ROUTING_DEFAULTS } from '../config/constants.js';
+import type { GeometryFormat } from '../types/enums.js';
+import type { z } from 'zod';
 
 /** API request payload structure */
 interface RoutingPayload {
   transport: string;
   type: string;
-  waypoints: [number, number][];
+  waypoints: Coordinates[];
   avoid: string[];
   alternatives: number;
-  terrain: boolean;
   fitness: number;
-  accurate_approach: boolean;
-  geometry: GeometryFormat;
+  geometry: z.infer<typeof GeometryFormat>;
   emergency: boolean;
   locale: string;
-  departure_time: number;
+  vehicle: {
+    profile?: string;
+    mass?: number;
+    speed?: number;
+    fuel?: string;
+    charger_ports?: string[];
+    height?: number;
+    length?: number;
+    width?: number;
+    axle?: number;
+    range?: number;
+    departure_soc?: number;
+    chargerArrival_soc?: number;
+    chargerDeparture_soc?: number;
+    destination_soc?: number;
+    charger_overhead?: number;
+    plate?: string;
+  };
   debug: boolean;
 }
 
 /**
- * Extracts coordinate pairs from waypoint objects for API consumption
+ * Converts routing parameters and waypoints to API request payload format.
  *
- * @param {WaypointResponse[]} waypoints - Array of waypoint objects containing coordinates
- * @returns {[number, number][]} Array of coordinate pairs [longitude, latitude]
- */
-function extractCoordinates(waypoints: WaypointResponse[]): [number, number][] {
-  return waypoints.map((waypoint) => [waypoint.coordinates.longitude, waypoint.coordinates.latitude]);
-}
-
-/**
- * Converts routing parameters and waypoints to the API request payload format
+ * Transforms typed routing parameters into the JSON structure expected by
+ * the MagicLane Routing API, including transport mode, waypoints, vehicle
+ * specifications, and optimization preferences.
  *
  * @param {RoutingParameters} parameters - Routing configuration parameters
- * @param {WaypointResponse[]} waypoints - Array of waypoint objects
- * @param {GeometryFormat} geometry - Geometry format for the response ('polyline' | 'lineString')
- * @returns {RoutingPayload} API-compatible request payload
+ * @param {WaypointResponse[]} waypoints - Array of resolved waypoint locations
+ * @param {z.infer<typeof GeometryFormat>} geometryFormat - Response geometry format ('polyline' | 'lineString')
+ * @returns {RoutingPayload} API-compatible request payload object
+ * @internal
  */
-function convertParamsToJson(
+function buildRoutingPayload(
   parameters: RoutingParameters,
   waypoints: WaypointResponse[],
-  geometry: GeometryFormat
+  geometryFormat: z.infer<typeof GeometryFormat>
 ): RoutingPayload {
   return {
     transport: parameters.transport,
     type: parameters.type,
-    waypoints: extractCoordinates(waypoints),
+    waypoints: waypoints.map((waypoint) => waypoint.coordinates),
     avoid: parameters.avoid,
     alternatives:
       parameters.transport === 'public'
-        ? Math.min(parameters.number_of_routes - 1 || 0, 10)
-        : Math.min(parameters.number_of_routes - 1 || 0, 2),
-    terrain: parameters.terrain,
-    fitness: parameters.fitness,
-    accurate_approach: parameters.accurate_approach,
-    geometry: geometry,
+        ? Math.min(parameters.number_of_routes - 1, 10)
+        : Math.min(parameters.number_of_routes - 1, 2),
+    fitness: parameters.fitness_factor,
+    geometry: geometryFormat,
     emergency: parameters.emergency,
     locale: parameters.locale,
-    departure_time: parameters.departure_time,
+    vehicle: {
+      profile: parameters.vehicle?.profile,
+      mass: parameters.vehicle?.mass,
+      speed: parameters.vehicle?.speed,
+      fuel: parameters.vehicle?.fuel,
+      charger_ports: [ROUTING_DEFAULTS.CHARGER_PORT],
+      height: parameters.vehicle?.height,
+      length: parameters.vehicle?.length,
+      width: parameters.vehicle?.width,
+      axle: parameters.vehicle?.axle,
+      range: parameters.vehicle?.ev?.range,
+      departure_soc: parameters.vehicle?.ev?.departure_soc,
+      chargerArrival_soc: parameters.vehicle?.ev?.chargerArrival_soc,
+      chargerDeparture_soc: parameters.vehicle?.ev?.chargerDeparture_soc,
+      destination_soc: parameters.vehicle?.ev?.destination_soc,
+      charger_overhead: parameters.vehicle?.ev?.charger_overhead,
+      plate: parameters.vehicle?.plate,
+    },
     debug: true,
   };
 }
@@ -105,10 +117,10 @@ function convertParamsToJson(
  */
 async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointResponse[] | ErrorResponse> {
   const waypoints: WaypointResponse[] = [];
-  const referenceLocationMap: Record<string, [number, number]> = {};
+  const referenceLocationMap: Record<string, Coordinates> = {};
 
-  if (!routingParams.origin.coordinates) {
-    const fromLocationParams = routingParams.origin.location;
+  if (!routingParams.origin?.coordinates) {
+    const fromLocationParams = routingParams.origin?.location;
     if (fromLocationParams?.text) {
       const fromLocationInfo: WaypointResponse | ErrorResponse = await getFirstSearchResult(
         fromLocationParams,
@@ -117,17 +129,18 @@ async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointR
       if (isErrorResponse(fromLocationInfo)) {
         return wrapError('Unable to resolve start location', fromLocationInfo);
       }
-      fromLocationInfo.name = fromLocationParams?.text || fromLocationInfo.name;
+      fromLocationInfo.name = fromLocationParams.text;
       waypoints.push(fromLocationInfo);
     }
   } else {
-    waypoints.push({ coordinates: routingParams.origin.coordinates } as WaypointResponse);
+    const coordinates = routingParams.origin.coordinates;
+    waypoints.push({ coordinates: [coordinates.longitude, coordinates.latitude] } as WaypointResponse);
   }
 
   for (const point of routingParams.intermediate_waypoints) {
-    if (point.location?.text && !point.location?.poi_categories) {
+    if (point.waypoint.location?.text && !point.waypoint.location?.poi_categories) {
       const intermediatePointInfo: WaypointResponse | ErrorResponse = await getFirstSearchResult(
-        point.location,
+        point.waypoint.location,
         referenceLocationMap
       );
       if (!isErrorResponse(intermediatePointInfo)) {
@@ -137,7 +150,7 @@ async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointR
   }
 
   if (!routingParams.destination.coordinates) {
-    const toLocationParams = routingParams.destination.location;
+    const toLocationParams = routingParams.destination?.location;
     if (toLocationParams?.text) {
       const toLocationInfo: WaypointResponse | ErrorResponse = await getFirstSearchResult(
         toLocationParams,
@@ -146,11 +159,12 @@ async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointR
       if (isErrorResponse(toLocationInfo)) {
         return wrapError('Unable to resolve destination', toLocationInfo);
       }
-      toLocationInfo.name = toLocationParams?.text || toLocationInfo.name;
+      toLocationInfo.name = toLocationParams.text;
       waypoints.push(toLocationInfo);
     }
   } else {
-    waypoints.push({ coordinates: routingParams.destination.coordinates } as WaypointResponse);
+    const coordinates = routingParams.destination.coordinates;
+    waypoints.push({ coordinates: [coordinates.longitude, coordinates.latitude] } as WaypointResponse);
   }
 
   return waypoints;
@@ -170,19 +184,18 @@ async function getRouteIntermediateStops(
   routingParams: RoutingParameters,
   waypoints: WaypointResponse[]
 ): Promise<WaypointResponse[] | ErrorResponse> {
-  const payload = convertParamsToJson(routingParams, waypoints, 'polyline');
-  const routingResult = await fetchApiResponse(ML_ROUTING_URL, payload);
+  const payload = buildRoutingPayload(routingParams, waypoints, 'polyline');
+  const routingResult = await fetchApiResponse<RoutingAPIResponse>(API_ENDPOINTS.ROUTING, payload);
 
   if (isErrorResponse(routingResult)) {
     return wrapError('Route calculation failed', routingResult);
   }
 
-  if (routingResult.routes.length === 0) {
-    return { error: 'No route found between these locations' };
+  if (!routingResult.routes || routingResult.routes.length === 0) {
+    return createErrorResponse('Unable to find a route between these locations.', 404);
   }
 
-  const route: RoutingAPIResponse = routingResult.routes[0];
-
+  const route: RouteResponse = routingResult.routes[0];
   const intermediateLocations = await getStopsAlongRouteSearch(
     routingParams.intermediate_waypoints,
     route.points.polyline,
@@ -197,96 +210,127 @@ async function getRouteIntermediateStops(
 }
 
 /**
- * Processes route data to create a standardized route indication object
+ * Processes route data to create a standardized route indication object.
  *
- * Transforms raw route data from the API into a more user-friendly format with
- * distance, time, simplified instructions, and waypoint information.
+ * Transforms raw route data from the API into a more user-friendly format.
+ * Converts distance from meters to kilometers and time from seconds to hours.
+ * Simplifies instructions by removing technical fields (id, heading, point, street, distance, time).
  *
- * @param {RoutingAPIResponse[]} routes - Array of route objects from the routing API
- * @param {WaypointResponse[]} waypoints - Array of waypoints for this route
+ * @param {RoutingAPIResponse} route - Route object from the routing API
+ * @param {WaypointResponse[] | [number, number][]} waypoints - Array of waypoint objects or coordinate pairs for this route
  * @returns {RoutingResponse | ErrorResponse} Standardized route object with instructions and metadata
  */
-function buildRouteInstructionsSummary(
-  routes: RoutingAPIResponse[],
-  waypoints: WaypointResponse[]
+export function buildRouteInstructionsSummary(
+  route: RouteResponse,
+  waypoints: WaypointResponse[] | [number, number][]
 ): RoutingResponse | ErrorResponse {
-  if (isErrorResponse(routes) || !Array.isArray(routes) || routes.length === 0) {
-    return { error: 'Unable to make a route between these locations.' } as ErrorResponse;
-  }
-
-  const route: RoutingResponse = {
-    distance: routes[0].distance / 1000,
-    time: routes[0].time / 3600,
-    instructions: [],
+  const routeResult: RoutingResponse = {
+    distance: route.distance / 1000,
+    time: route.time / 3600,
+    instructions: [] as Instruction[],
     waypoints: waypoints,
   };
 
-  if (!routes[0].instructions || routes[0].instructions.length === 0) {
-    return route;
+  if (!route.instructions || route.instructions.length === 0) {
+    return routeResult;
   }
 
-  route.instructions = routes[0].instructions.map((instruction: APIInstruction) => ({
-    turn: instruction.turn,
-    follow: instruction.follow,
-  }));
+  routeResult.instructions = route.instructions.map((instruction: Instruction) => {
+    const {
+      heading: _heading,
+      point: _point,
+      street: _street,
+      distance: _distance,
+      time: _time,
+      ...rest
+    } = instruction;
+    return rest;
+  });
 
-  return route;
+  return routeResult;
 }
 
 /**
- * Determines the optimal route path considering intermediate waypoints and stops
+ * Calculates the optimal route considering intermediate waypoints and stops.
  *
- * This function coordinates the routing process by first resolving all waypoints,
- * then determining if intermediate stops need to be calculated along the route.
+ * Coordinates the routing process by first resolving all waypoints. If not all intermediate
+ * waypoints were resolved (e.g., POI searches required), calculates the route with stop
+ * optimization. Then performs the final routing calculation and returns the complete route data.
  *
  * @param {RoutingParameters} routingParams - Complete routing parameters
- * @returns {Promise<WaypointResponse[] | ErrorResponse>} Route path data or error
+ * @returns {Promise<RoutingResult | ErrorResponse>} Route data with waypoints or error
  */
-async function getRoutePath(routingParams: RoutingParameters): Promise<WaypointResponse[] | ErrorResponse> {
-  const waypoints = await getWaypoints(routingParams);
+async function getRoutingApiResponse(routingParams: RoutingParameters): Promise<RoutingResult | ErrorResponse> {
+  let waypoints: WaypointResponse[] | ErrorResponse = await getWaypoints(routingParams);
   if (isErrorResponse(waypoints)) {
     return waypoints;
   }
 
-  if (waypoints.length === routingParams.intermediate_waypoints.length + 2) {
-    return waypoints;
+  if (waypoints.length !== routingParams.intermediate_waypoints.length + 2) {
+    const routeIntermediateResult = await getRouteIntermediateStops(routingParams, waypoints);
+    if (isErrorResponse(routeIntermediateResult)) {
+      return routeIntermediateResult;
+    }
+    waypoints = routeIntermediateResult;
   }
 
-  const routeIntermediateResult = await getRouteIntermediateStops(routingParams, waypoints);
-  return routeIntermediateResult;
-}
+  const payload = buildRoutingPayload(routingParams, waypoints, 'lineString');
 
-/**
- * Main function to get detailed routing information including waypoints and instructions
- *
- * This is the primary routing function that calculates a complete route with all details.
- * It can return either the raw coordinate path or a full route with turn-by-turn instructions.
- *
- * @param {RoutingParameters} routingParams - Complete routing configuration
- * @param {boolean} [indications=true] - Whether to include turn-by-turn instructions
- * @returns {Promise<RoutingResponse | number[][] | ErrorResponse>} Complete route data or error
- */
-export async function getRoutingDetails(
-  routingParams: RoutingParameters,
-  indications: boolean = true
-): Promise<RoutingResponse | number[][] | ErrorResponse> {
-  const waypoints = await getRoutePath(routingParams);
-
-  if (isErrorResponse(waypoints)) {
-    return waypoints;
-  }
-
-  const payload = convertParamsToJson(routingParams, waypoints, 'lineString');
-  const routingResult = await fetchApiResponse(ML_ROUTING_URL, payload);
+  const routingResult = await fetchApiResponse<RoutingAPIResponse>(API_ENDPOINTS.ROUTING, payload);
   if (isErrorResponse(routingResult)) {
     return routingResult;
   }
 
-  if (!indications) {
-    return routingResult.routes[0].points.coordinates;
+  const routesData: RoutingAPIResponse = routingResult;
+  if (routesData.routes.length === 0) {
+    return createErrorResponse('Unable to compute route using these input parameters.', 500);
   }
 
-  return buildRouteInstructionsSummary(routingResult.routes, waypoints);
+  return { route: routesData.routes[0], waypoints } as RoutingResult;
+}
+
+/**
+ * Calculates a complete route with formatted turn-by-turn instructions and metadata.
+ *
+ * This is the primary routing function that generates a full route with waypoints,
+ * distance, time, and detailed navigation instructions in a user-friendly format.
+ *
+ * @param {RoutingParameters} routingParams - Complete routing configuration
+ * @returns {Promise<RoutingResponse | ErrorResponse>} Complete route data with instructions or error
+ */
+export async function getRoutingDetails(routingParams: RoutingParameters): Promise<RoutingResponse | ErrorResponse> {
+  const result = await getRoutingApiResponse(routingParams);
+
+  if (isErrorResponse(result)) {
+    return result;
+  }
+
+  return buildRouteInstructionsSummary(result.route, result.waypoints);
+}
+
+/**
+ * Extracts the coordinate path from a calculated route.
+ *
+ * Calculates the route and returns only the array of [longitude, latitude] coordinates
+ * representing the route path. Useful for map rendering or geometric operations without
+ * the full instruction details.
+ *
+ * @param {RoutingParameters} routingParams - Complete routing configuration
+ * @returns {Promise<[number, number][] | ErrorResponse>} Array of coordinate pairs or error
+ */
+export async function getRoutingCoordinates(
+  routingParams: RoutingParameters
+): Promise<[number, number][] | ErrorResponse> {
+  const result = await getRoutingApiResponse(routingParams);
+  if (isErrorResponse(result)) {
+    return result;
+  }
+
+  if (!result.route.points?.coordinates) {
+    return createErrorResponse('Routing coordinates are not available.', 500);
+  }
+
+  return result.route.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
 }
 
 /**
@@ -297,16 +341,20 @@ export async function getRoutingDetails(
  * between minimum (800x600) and maximum (1080x720) dimensions based on route geography.
  *
  * @param {RoutingParameters} routingParams - Routing parameters for the route to visualize
- * @returns {Promise<AxiosResponse | ErrorResponse>} Image buffer data or error response
+ * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
+ * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with route overlay, or error details if calculation fails
  */
-export async function getRoutingFrame(routingParams: RoutingParameters): Promise<AxiosResponse | ErrorResponse> {
-  const waypoints = await getRoutingDetails(routingParams, false);
+export async function getRoutingFrame(
+  routingParams: RoutingParameters,
+  outputFormat: string
+): Promise<Uint8Array | ErrorResponse> {
+  const waypoints = await getRoutingCoordinates(routingParams);
 
-  if (isErrorResponse(waypoints) || !Array.isArray(waypoints)) {
-    return waypoints as ErrorResponse;
+  if (isErrorResponse(waypoints)) {
+    return waypoints;
   }
 
-  const renderResult = await getRenderedFrame(waypoints);
+  const renderResult = await getRenderedPath(waypoints, outputFormat);
 
   return renderResult;
 }

@@ -1,0 +1,169 @@
+/**
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
+import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
+import { isErrorResponse } from '../types/index.js';
+import type { ErrorResponse } from '../types/index.js';
+import { getCoordinateLocation } from './search.js';
+import { getRenderedPath } from './static-map-render.js';
+import { buildRouteInstructionsSummary } from './routing.js';
+import { GeometryFormat } from '../types/enums.js';
+import { API_ENDPOINTS } from '../config/constants.js';
+import type { RouteResponse, RoutingAPIResponse, RoutingResponse } from '../schemas/routing-parameters.js';
+import type { Coordinates } from '../schemas/waypoints-parameters.js';
+
+/** API request payload structure for round-trip routing */
+interface RoundTripPayload {
+  transport: string;
+  type: string;
+  waypoints: Coordinates[];
+  avoid: string[];
+  profile?: string;
+  alternatives: number;
+  locale: string;
+  geometry: string;
+  departure_time: number;
+  roundtrip: {
+    range: number;
+    random: number;
+  };
+}
+
+/**
+ * Builds round-trip API request payload.
+ *
+ * Transforms user-provided round-trip parameters into the specific JSON structure
+ * required by the MagicLane API for round-trip route calculation. The API calculates
+ * a circular route that returns to the starting point within the specified time range.
+ *
+ * @param {RoundTripParameters} parameters - User-provided round-trip calculation parameters
+ * @param {Coordinates} waypoints - Resolved coordinate array for starting point [lon, lat]
+ * @returns {RoundTripPayload} API-compatible request payload with transport, range, and route settings
+ * @internal
+ */
+function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coordinates): RoundTripPayload {
+  return {
+    transport: parameters.transport,
+    type: parameters.type,
+    waypoints: [waypoints],
+    avoid: parameters.avoid,
+    profile: parameters.profile,
+    alternatives: parameters.number_of_routes - 1,
+    locale: parameters.locale,
+    geometry: String(GeometryFormat.Enum.lineString),
+    departure_time: parameters.departure_time,
+    roundtrip: {
+      range: parameters.range,
+      random: parameters.random_seed,
+    },
+  };
+}
+
+/**
+ * Calculates raw round-trip route data for API responses
+ *
+ * Resolves starting location coordinates and calculates a circular route that returns
+ * to the origin within the specified time or distance range. Returns the raw routing
+ * API response without additional processing or formatting.
+ *
+ * @param {RoundTripParameters} roundTripParams - Complete round-trip configuration including transport mode and range
+ * @returns {Promise<RouteResponse | ErrorResponse>} Raw routing API response with route data or error details
+ */
+export async function getRoundTripApiResponse(
+  roundTripParams: RoundTripParameters
+): Promise<RouteResponse | ErrorResponse> {
+  const waypoints: Coordinates | ErrorResponse = await getCoordinateLocation(roundTripParams.departure);
+
+  if (isErrorResponse(waypoints)) {
+    return wrapError('Unable to resolve departure location for round-trip route.', waypoints);
+  }
+
+  const payload = buildRoundTripPayload(roundTripParams, waypoints);
+  const routingResult = await fetchApiResponse<RoutingAPIResponse>(API_ENDPOINTS.ROUTING, payload);
+  if (isErrorResponse(routingResult)) {
+    return routingResult;
+  }
+
+  const routesResult: RouteResponse[] = routingResult.routes ?? [];
+  if (routesResult.length === 0) {
+    return createErrorResponse('Unable to compute round trip route using these input parameters.', 404);
+  }
+
+  return routesResult[0];
+}
+
+/**
+ * Generates formatted round-trip route with turn-by-turn instructions and summary
+ *
+ * Calculates a circular round-trip route and formats it into a structured response containing
+ * waypoints, turn-by-turn navigation instructions, distance, time, and route summary information.
+ * The route starts and ends at the same location within the specified time or distance range.
+ *
+ * @param {RoundTripParameters} roundTripParams - Complete round-trip configuration including transport mode and range
+ * @returns {Promise<RoutingResponse | ErrorResponse>} Formatted route response with instructions and summary, or error details
+ */
+export async function getRoundTripDetails(
+  roundTripParams: RoundTripParameters
+): Promise<RoutingResponse | ErrorResponse> {
+  const routesResult: RouteResponse | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
+  if (isErrorResponse(routesResult)) {
+    return routesResult;
+  }
+
+  const waypointsCoordinates: Coordinates[] =
+    routesResult.points?.coordinates?.map((coord: Coordinates) => [coord[0], coord[1]]) || [];
+  return buildRouteInstructionsSummary(routesResult, waypointsCoordinates);
+}
+
+/**
+ * Extracts coordinate path from round-trip route calculation
+ *
+ * Calculates a circular round-trip route and returns only the geographic coordinate path
+ * without formatting or navigation instructions. Useful for map rendering or coordinate-based
+ * operations. Returns [longitude, latitude] pairs stripped of altitude information.
+ *
+ * @param {RoundTripParameters} roundTripParams - Complete round-trip configuration including transport mode and range
+ * @returns {Promise<[number, number][] | ErrorResponse>} Array of coordinate pairs [lon, lat] forming the route path, or error details
+ */
+export async function getRoundTripCoordinates(
+  roundTripParams: RoundTripParameters
+): Promise<[number, number][] | ErrorResponse> {
+  const routesResult: RouteResponse | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
+  if (isErrorResponse(routesResult)) {
+    return routesResult;
+  }
+
+  if (!routesResult.points?.coordinates) {
+    return createErrorResponse('Round trip coordinates are not available.', 500);
+  }
+
+  return routesResult.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
+}
+
+/**
+ * Generates a visual map frame displaying round-trip route for geographical visualization
+ *
+ * Combines round-trip route calculation with map rendering to produce a visual representation
+ * of the circular journey path. The rendered map shows the complete route from start point
+ * back to the same location.
+ *
+ * @param {RoundTripParameters} roundTripParams - Complete round-trip configuration including transport mode and time range
+ * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
+ * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with round-trip route overlay, or error details if calculation fails
+ */
+export async function getRoundTripFrame(
+  roundTripParams: RoundTripParameters,
+  outputFormat: string
+): Promise<Uint8Array | ErrorResponse> {
+  const waypoints = await getRoundTripCoordinates(roundTripParams);
+
+  if (isErrorResponse(waypoints) || !Array.isArray(waypoints)) {
+    return waypoints;
+  }
+
+  const renderResult = await getRenderedPath(waypoints, outputFormat);
+  return renderResult;
+}

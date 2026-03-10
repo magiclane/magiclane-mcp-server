@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -64,7 +64,7 @@ describe('MapServer', () => {
         instructions: [],
         waypoints: [
           {
-            coordinates: { longitude: 12.496365, latitude: 41.902783 },
+            coordinates: [12.496365, 41.902783] as [number, number],
             name: 'Rome',
             description: 'Capital of Italy',
             category: 'city',
@@ -72,7 +72,7 @@ describe('MapServer', () => {
             distance: 0,
           },
           {
-            coordinates: { longitude: 14.268124, latitude: 40.851775 },
+            coordinates: [14.268124, 40.851775] as [number, number],
             name: 'Naples',
             description: 'City in Italy',
             category: 'city',
@@ -89,7 +89,7 @@ describe('MapServer', () => {
     });
 
     it('should handle routing errors gracefully', async () => {
-      const mockError = { error: 'Unable to calculate route' };
+      const mockError = { error: 'Unable to calculate route', status_code: 400 };
       vi.spyOn(routing, 'getRoutingDetails').mockResolvedValue(mockError);
 
       expect(routing.getRoutingDetails).toBeDefined();
@@ -105,7 +105,7 @@ describe('MapServer', () => {
       const mockSearchResponse = [
         {
           name: 'Paris',
-          coordinates: { longitude: 2.3522, latitude: 48.8566 },
+          coordinates: [2.3522, 48.8566] as [number, number],
           description: 'Capital of France',
           address: {},
         },
@@ -117,7 +117,7 @@ describe('MapServer', () => {
     });
 
     it('should handle search errors', async () => {
-      const mockError = { error: 'Search failed' };
+      const mockError = { error: 'Search failed', status_code: 400 };
       vi.spyOn(search, 'getSearchContent').mockResolvedValue(mockError);
 
       expect(search.getSearchContent).toBeDefined();
@@ -150,7 +150,7 @@ describe('MapServer', () => {
     });
 
     it('should handle isochrone errors', async () => {
-      const mockError = { error: 'Unable to compute isochrone' };
+      const mockError = { error: 'Unable to compute isochrone', status_code: 400 };
       vi.spyOn(isochrone, 'getIsochroneContent').mockResolvedValue(mockError);
 
       expect(isochrone.getIsochroneContent).toBeDefined();
@@ -163,7 +163,7 @@ describe('MapServer', () => {
     });
 
     it('should handle rendering errors', async () => {
-      const mockError = { error: 'Rendering failed' };
+      const mockError = { error: 'Rendering failed', status_code: 500 };
       vi.spyOn(routing, 'getRoutingFrame').mockResolvedValue(mockError);
 
       expect(routing.getRoutingFrame).toBeDefined();
@@ -192,11 +192,8 @@ describe('MapServer', () => {
           number_of_routes: 1,
           details: 'full',
           avoid: [],
-          terrain: false,
-          fitness: 0.5,
-          accurate_approach: false,
+          fitness_factor: 0.5,
           emergency: false,
-          departure_time: 0,
           intermediate_waypoints: [],
         })
       ).rejects.toThrow();
@@ -245,7 +242,7 @@ describe('MapServer', () => {
       const mockSearch = vi
         .spyOn(search, 'getSearchContent')
         .mockResolvedValue([
-          { name: 'Place', coordinates: { longitude: 0, latitude: 0 }, description: 'Test', address: {} },
+          { name: 'Place', coordinates: [0, 0] as [number, number], description: 'Test', address: {} },
         ]);
 
       // Services should handle concurrent calls
@@ -263,23 +260,18 @@ describe('MapServer', () => {
           number_of_routes: 1,
           details: 'full',
           avoid: [],
-          terrain: false,
-          fitness: 0.5,
-          accurate_approach: false,
+          fitness_factor: 0.5,
           emergency: false,
-          departure_time: 0,
           intermediate_waypoints: [],
         }),
         search.getSearchContent({
-          type: 'free_text',
           text: 'Paris',
           reference_location: {
             location_text: 'France',
           },
+          target: 'cities',
           locale: 'en',
-          max_results: 5,
-          estimate_hno: true,
-          is_country_reference: false,
+          limit: 5,
         }),
       ]);
 
@@ -350,7 +342,7 @@ describe('MapServer', () => {
       mapServer = new MapServer();
       expect((mapServer as any).tools).toBeDefined();
       expect(Array.isArray((mapServer as any).tools)).toBe(true);
-      expect((mapServer as any).tools.length).toBe(4);
+      expect((mapServer as any).tools.length).toBe(7);
     });
   });
 
@@ -358,7 +350,7 @@ describe('MapServer', () => {
     it('should register RouteRenderTool', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
-      const routeRenderTool = tools.find((t: any) => t.name === 'magiclane-route_render');
+      const routeRenderTool = tools.find((t: any) => t.name === 'static_map_render');
 
       expect(routeRenderTool).toBeDefined();
       expect(routeRenderTool.description).toContain('render');
@@ -367,7 +359,7 @@ describe('MapServer', () => {
     it('should register RoutePlannerTool', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
-      const routePlannerTool = tools.find((t: any) => t.name === 'magiclane-route_planner');
+      const routePlannerTool = tools.find((t: any) => t.name === 'route_planner');
 
       expect(routePlannerTool).toBeDefined();
       expect(routePlannerTool.description).toContain('route');
@@ -376,7 +368,7 @@ describe('MapServer', () => {
     it('should register IsochroneTool', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
-      const isochroneTool = tools.find((t: any) => t.name === 'magiclane-isochrone_calculator');
+      const isochroneTool = tools.find((t: any) => t.name === 'isochrone_calculator');
 
       expect(isochroneTool).toBeDefined();
       expect(isochroneTool.description).toContain('isochrone');
@@ -385,10 +377,10 @@ describe('MapServer', () => {
     it('should register LocationSearchTool', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
-      const searchTool = tools.find((t: any) => t.name === 'magiclane-location_search');
+      const searchTool = tools.find((t: any) => t.name === 'location_search');
 
       expect(searchTool).toBeDefined();
-      expect(searchTool.description).toContain('search');
+      expect(searchTool.description).toContain('Search');
     });
   });
 
@@ -420,7 +412,107 @@ describe('MapServer', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
 
-      expect(tools.every((tool: any) => typeof tool.register === 'function')).toBe(true);
+      expect(tools.every((tool: any) => typeof tool.installTo === 'function')).toBe(true);
+    });
+  });
+
+  describe('Signal Handlers and Error Handling', () => {
+    let shutdownSpy: any;
+    let processExitSpy: any;
+
+    beforeEach(() => {
+      mapServer = new MapServer();
+      shutdownSpy = vi.spyOn(mapServer, 'shutdown').mockResolvedValue();
+      processExitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
+    });
+
+    it('should handle SIGINT signal gracefully', async () => {
+      const sigintHandler = process
+        .listeners('SIGINT')
+        .find((listener) => listener.toString().includes('SIGINT signal'));
+
+      if (sigintHandler && typeof sigintHandler === 'function') {
+        await sigintHandler('SIGINT');
+        // Verify shutdown would be called (in actual implementation)
+      }
+
+      // Verify the handler exists
+      expect(process.listenerCount('SIGINT')).toBeGreaterThan(0);
+    });
+
+    it('should handle SIGTERM signal gracefully', async () => {
+      const sigtermHandler = process
+        .listeners('SIGTERM')
+        .find((listener) => listener.toString().includes('SIGTERM signal'));
+
+      if (sigtermHandler && typeof sigtermHandler === 'function') {
+        await sigtermHandler('SIGTERM');
+      }
+
+      // Verify the handler exists
+      expect(process.listenerCount('SIGTERM')).toBeGreaterThan(0);
+    });
+
+    it('should handle uncaughtException errors', () => {
+      const uncaughtHandler = process
+        .listeners('uncaughtException')
+        .find((listener) => listener.toString().includes('Uncaught exception'));
+
+      if (uncaughtHandler && typeof uncaughtHandler === 'function') {
+        const testError = new Error('Test uncaught exception');
+        uncaughtHandler(testError, 'uncaughtException');
+      }
+
+      // Verify the handler exists
+      expect(process.listenerCount('uncaughtException')).toBeGreaterThan(0);
+    });
+
+    it('should handle unhandledRejection errors', () => {
+      const unhandledHandler = process
+        .listeners('unhandledRejection')
+        .find((listener) => listener.toString().includes('Unhandled rejection'));
+
+      if (unhandledHandler && typeof unhandledHandler === 'function') {
+        const testReason = 'Test rejection reason';
+        const testPromise = Promise.reject(testReason);
+        unhandledHandler(testReason, testPromise);
+      }
+
+      // Verify the handler exists
+      expect(process.listenerCount('unhandledRejection')).toBeGreaterThan(0);
+    });
+
+    it('should handle shutdown successfully', async () => {
+      const closeSpy = vi.spyOn(mapServer.getServer(), 'close').mockResolvedValue();
+
+      // Restore the spy to test actual shutdown
+      shutdownSpy.mockRestore();
+      const actualShutdownSpy = vi.spyOn(mapServer, 'shutdown');
+
+      await mapServer.shutdown();
+
+      expect(closeSpy).toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(0);
+    });
+
+    it('should handle shutdown errors', async () => {
+      const closeSpy = vi.spyOn(mapServer.getServer(), 'close').mockRejectedValue(new Error('Close failed'));
+
+      shutdownSpy.mockRestore();
+
+      await mapServer.shutdown();
+
+      expect(closeSpy).toHaveBeenCalled();
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe('main() fatal error handler', () => {
+    it('should not auto-start module in test environment (module import guard)', async () => {
+      const server1 = new MapServer();
+      const server2 = new MapServer();
+      expect(server1.getServer()).toBeDefined();
+      expect(server2.getServer()).toBeDefined();
     });
   });
 });

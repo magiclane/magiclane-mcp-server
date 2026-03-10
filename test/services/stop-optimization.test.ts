@@ -1,12 +1,12 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { orderStopsViaVRPOptimization } from '../../src/services/stop-optimization.js';
 import * as requests from '../../src/utils/requests.js';
-import type { WaypointResponse } from '../../src/schemas/search-parameters.js';
+import type { WaypointResponse } from '../../src/schemas/waypoints-parameters.js';
 
 describe('Stop Optimization Service', () => {
   let mockFixedWaypoints: WaypointResponse[];
@@ -22,13 +22,13 @@ describe('Stop Optimization Service', () => {
       {
         name: 'Paris City Center',
         description: 'Starting point',
-        coordinates: { longitude: 2.3522, latitude: 48.8566 },
+        coordinates: [2.3522, 48.8566],
         distance: 0,
       },
       {
         name: 'La Défense',
         description: 'End point',
-        coordinates: { longitude: 2.2945, latitude: 48.8584 },
+        coordinates: [2.2945, 48.8584],
         distance: 8000,
       },
     ];
@@ -37,13 +37,13 @@ describe('Stop Optimization Service', () => {
       {
         name: 'Restaurant Le Jardin',
         description: 'French cuisine',
-        coordinates: { longitude: 2.33, latitude: 48.86 },
+        coordinates: [2.33, 48.86],
         distance: 2000,
       },
       {
         name: 'Shell Gas Station',
         description: 'Fuel station',
-        coordinates: { longitude: 2.31, latitude: 48.865 },
+        coordinates: [2.31, 48.865],
         distance: 4500,
       },
     ];
@@ -124,14 +124,15 @@ describe('Stop Optimization Service', () => {
   it('should handle optimization service errors', async () => {
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
       error: 'VRP service unavailable',
+      status_code: 503,
     });
 
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
     expect(result).toBeDefined();
-    if ('error' in result) {
-      expect(result.error).toContain('VRP service unavailable');
-    }
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('VRP service unavailable');
+    expect((result as any).status_code).toBe(503);
   });
 
   it('should handle optimization timeout or cancellation', async () => {
@@ -157,9 +158,9 @@ describe('Stop Optimization Service', () => {
 
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
-    if ('error' in result) {
-      expect(result.error).toContain('VRP optimization returned no routes');
-    }
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to optimize stops along the route.');
+    expect((result as any).status_code).toBe(500);
   });
 
   it('should include intermediate waypoints in optimization', async () => {
@@ -168,7 +169,7 @@ describe('Stop Optimization Service', () => {
       {
         name: 'Intermediate Stop',
         description: 'Mandatory waypoint',
-        coordinates: { longitude: 2.32, latitude: 48.862 },
+        coordinates: [2.32, 48.862],
         distance: 3000,
       },
       ...mockFixedWaypoints.slice(1),
@@ -187,17 +188,53 @@ describe('Stop Optimization Service', () => {
     }
   });
 
-  it('should preserve POI metadata in optimized results', async () => {
+  it('should preserve POI metadata in optimized results and handle empty description', async () => {
+    // Add a POI with empty description to test line 170
+    const poisWithEmptyDesc: WaypointResponse[] = [
+      ...mockFoundPOIs,
+      {
+        name: 'POI Without Description',
+        description: '', // Empty description
+        coordinates: [2.34, 48.858],
+        distance: 1500,
+      },
+    ];
+
+    const solutionWithEmptyDesc = {
+      routes: [
+        {
+          orders: [
+            {
+              alias: 'Shell Gas Station',
+              location: [48.865, 2.31],
+              customData: '1',
+            },
+            {
+              alias: 'POI Without Description',
+              location: [48.858, 2.34],
+              customData: '2',
+            },
+          ],
+        },
+      ],
+    };
+
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
     vi.spyOn(requests, 'fetchGetApiResponse')
       .mockResolvedValueOnce(mockStatusResponse)
-      .mockResolvedValueOnce(mockSolutionResponse);
+      .mockResolvedValueOnce(solutionWithEmptyDesc);
 
-    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+    const result = await orderStopsViaVRPOptimization(poisWithEmptyDesc, mockFixedWaypoints);
 
     if (!('error' in result) && result.length > 0) {
       expect(result[0].name).toBeDefined();
       expect(result[0].description).toBeDefined();
+      // Find the POI with empty description and verify it defaults to empty string
+      const poiWithEmptyDesc = result.find((poi) => poi.name === 'POI Without Description');
+      expect(poiWithEmptyDesc).toBeDefined();
+      if (poiWithEmptyDesc) {
+        expect(poiWithEmptyDesc.description).toBe('');
+      }
     }
   });
 
@@ -205,13 +242,14 @@ describe('Stop Optimization Service', () => {
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
     vi.spyOn(requests, 'fetchGetApiResponse').mockResolvedValue({
       error: 'Status service unavailable',
+      status_code: 503,
     });
 
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
-    if ('error' in result) {
-      expect(result.error).toContain('Status service unavailable');
-    }
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Status service unavailable');
+    expect((result as any).status_code).toBe(503);
   });
 
   it('should optimize single POI correctly', async () => {
@@ -249,13 +287,13 @@ describe('Stop Optimization Service', () => {
       {
         name: 'Pharmacy',
         description: 'Medical services',
-        coordinates: { longitude: 2.34, latitude: 48.858 },
+        coordinates: [2.34, 48.858],
         distance: 1500,
       },
       {
         name: 'Supermarket',
         description: 'Shopping',
-        coordinates: { longitude: 2.29, latitude: 48.867 },
+        coordinates: [2.29, 48.867],
         distance: 6000,
       },
     ];
@@ -265,7 +303,7 @@ describe('Stop Optimization Service', () => {
         {
           orders: multiplePOIs.map((poi, idx) => ({
             alias: poi.name,
-            location: [poi.coordinates.latitude, poi.coordinates.longitude],
+            location: [poi.coordinates[1], poi.coordinates[0]],
             customData: String(idx),
           })),
         },
@@ -284,8 +322,7 @@ describe('Stop Optimization Service', () => {
     }
   });
 
-  // Enhanced coverage for lines 144-145 (empty routes validation)
-  it('should handle empty routes in optimization result (lines 144-145)', async () => {
+  it('should handle empty routes in optimization result', async () => {
     const emptyRoutesResponse = { routes: [] };
 
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
@@ -296,12 +333,11 @@ describe('Stop Optimization Service', () => {
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toContain('VRP optimization returned no routes');
-    }
+    expect((result as any).error).toContain('Unable to optimize stops along the route.');
+    expect((result as any).status_code).toBe(500);
   });
 
-  it('should handle null routes in optimization result (lines 144-145)', async () => {
+  it('should handle null routes in optimization result', async () => {
     const nullRoutesResponse = { routes: null };
 
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
@@ -312,12 +348,11 @@ describe('Stop Optimization Service', () => {
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toContain('VRP optimization returned no routes');
-    }
+    expect((result as any).error).toContain('Unable to optimize stops along the route.');
+    expect((result as any).status_code).toBe(500);
   });
 
-  it('should handle missing routes property (lines 144-145)', async () => {
+  it('should handle missing routes property', async () => {
     const noRoutesResponse = {};
 
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
@@ -328,9 +363,118 @@ describe('Stop Optimization Service', () => {
     const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toContain('VRP optimization returned no routes');
-      expect(result.error).toContain('stops could not be ordered');
+    expect((result as any).error).toContain('Unable to optimize stops along the route.');
+    expect((result as any).status_code).toBe(500);
+  });
+
+  it('should handle error when retrieving optimization solution', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
+    vi.spyOn(requests, 'fetchGetApiResponse').mockResolvedValueOnce(mockStatusResponse).mockResolvedValueOnce({
+      error: 'Solution not found',
+      status_code: 404,
+    });
+
+    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Failed to retrieve optimization solution');
+    expect((result as any).error).toContain('Solution not found');
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle optimization timeout after 30 seconds', async () => {
+    // Mock status that never completes (status = 0, neither 2 nor 3)
+    const pendingStatus = {
+      id: 12345,
+      solutionId: 67890,
+      status: 0, // Still pending
+      message: 'Optimization in progress',
+      creationTimestamp: 1733328000,
+    };
+
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
+    // Always return pending status to trigger timeout
+    vi.spyOn(requests, 'fetchGetApiResponse').mockResolvedValue(pendingStatus);
+
+    // Use fake timers to speed up the test
+    vi.useFakeTimers();
+
+    const resultPromise = orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+
+    // Fast-forward time to trigger 60 attempts (60 * 500ms = 30 seconds)
+    for (let i = 0; i < 60; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+    }
+
+    const result = await resultPromise;
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('VRP optimization request timed out: Timeout');
+    expect((result as any).status_code).toBe(504);
+
+    vi.useRealTimers();
+  });
+
+  it('should preserve customData when transforming optimized results', async () => {
+    const poisWithCustomData: WaypointResponse[] = [
+      {
+        name: 'POI 1',
+        coordinates: [2.33, 48.86],
+        distance: 2000,
+        address: { city: 'Paris', country: 'France' },
+        contact: { Phone: ['123456789'] },
+        native_name: 'Native 1',
+      },
+      {
+        name: 'POI 2',
+        coordinates: [2.31, 48.865],
+        distance: 4500,
+        // Missing optional fields
+      },
+    ];
+
+    const solutionWithCustomData = {
+      routes: [
+        {
+          orders: [
+            {
+              alias: 'POI 1',
+              location: [48.86, 2.33],
+              customData: '0', // Index 0 in poisWithCustomData
+            },
+            {
+              alias: 'POI 2',
+              location: [48.865, 2.31],
+              customData: '1', // Index 1 in poisWithCustomData
+            },
+          ],
+        },
+      ],
+    };
+
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
+    vi.spyOn(requests, 'fetchGetApiResponse')
+      .mockResolvedValueOnce(mockStatusResponse)
+      .mockResolvedValueOnce(solutionWithCustomData);
+
+    const result = await orderStopsViaVRPOptimization(poisWithCustomData, mockFixedWaypoints);
+
+    if (!('error' in result)) {
+      expect(Array.isArray(result)).toBe(true);
+      expect(result).toHaveLength(2);
+      expect(result[0].address).toEqual({ city: 'Paris', country: 'France' });
+      expect(result[0].contact).toEqual({ Phone: ['123456789'] });
+      expect(result[0].native_name).toBe('Native 1');
+      expect(result[0].description).toBe('');
+      expect(result[0].name).toBe('POI 1');
+
+      expect(result[1].address).toBeUndefined();
+      expect(result[1].contact).toBeUndefined();
+      expect(result[1].description).toBe('');
+      expect(result[1].name).toBe('POI 2');
+      expect(result[1].native_name).toBe('');
+    } else {
+      throw new Error(`Expected successful optimization but got error: ${(result as any).error}`);
     }
   });
 });

@@ -148,5 +148,8 @@ When properly configured, you should see:
 - **Tool availability**: Claude will have access to Magic Lane geospatial tools
 - **Location searches**: Accurate location and POI discovery
 - **Route planning**: Optimized routing with multiple transport modes
-- **Map visualization**: PNG images of routes and isochrone maps
-- **Error handling**: Meaningful error messages if API issues occur
+- **Round-trip routes**: Circular routes that start and end at the same location
+- **Isochrone analysis**: Reachability maps showing areas accessible within specified time or distance ranges
+- **Reverse geocoding**: Conversion between coordinates to detailed address information
+- **Map visualization**: Generate PNG/JPEG/WebP images of routes, isochrones and static maps
+- **Error handling**: Meaningful error messages with HTTP status codes if API issues occur

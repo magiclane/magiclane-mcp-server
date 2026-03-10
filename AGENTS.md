@@ -11,7 +11,10 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 - **Multi-Stop Optimization**: Find points of interest along calculated routes and efficient multi-destination journeys
 - **Contextual POI Discovery**: Discover relevant points of interest with intelligent filtering and category-based search
 - **Accessibility Analysis**: Create isochrone maps for reachability and catchment area analysis
-- **Renderer visualization**: Generates visual map images of calculated routes using the MagicLane rendering service.
+- **Reverse Geocoding**: Convert coordinates to detailed address information
+- **Round Trip Planning**: Generate circular routes starting and ending at the same location
+- **Geofence Management**: Create and manage geographic boundaries for asset monitoring and location-based services
+- **Renderer Visualization**: Generate visual map images of calculated routes, isochrones, and static maps
 
 ### Tech Stack & Dependencies
 
@@ -34,21 +37,40 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |   |-- tools/                      # MCP tool implementations
 |   |   |-- BaseTool.ts             # Abstract base class for all tools
 |   |   |-- *Tool.ts                # Individual Class implementation for each tool
-|   |-- schemas/                    # Request validation schemas
-|   |   +-- *-parameters.ts         # Individual schema parameters for each service tool
-|   |-- services/                   # Business logic layer
-|   |   |-- search.ts               # Location search functionality
-|   |   |-- map-rendering.ts        # Visual map image generation
-|   |   |-- routing.ts              # Route planning and optimization
-|   |   |-- isochrone.ts            # Accessibility analysis
-|   |   |-- search-along-route.ts   # POI discovery along routes
-|   |   +-- stop-optimization.ts    # Multi-stop route optimization
-|   |-- types/
-|   |   |-- enums.ts                # REST API constants
-|   |   +-- index.ts                # Common types and interfaces
-|   +-- utils/
-|       |-- httpPipeline.ts         # HTTP client with retry/auth policies
-|       +-- logger.ts               # Logging utility (info level default)
+│   ├-- schemas/                    # Request validation schemas
+│   │   +-- *-parameters.ts         # Individual schema parameters for each service tool
+│   ├-- services/                   # Business logic layer
+│   │   ├-- geofence.ts             # Geofence management operations
+│   │   ├-- isochrone.ts            # Accessibility analysis
+│   │   ├-- reverse-geocode.ts      # Geocoding reverse functionality
+│   │   ├-- round-trip.ts           # Circular route generation
+│   │   ├-- routing.ts              # Route planning and optimization
+│   │   ├-- search-along-route.ts   # POI discovery along routes
+│   │   ├-- search.ts               # Location search functionality
+│   │   ├-- static-map-render.ts    # Visual map image generation
+│   │   +-- stop-optimization.ts    # Multi-stop route optimization
+│   ├-- types/
+│   │   ├-- enums.ts                # REST API constants
+│   │   +-- index.ts                # Common types and interfaces
+│   └-- utils/
+│       ├-- httpPipeline.ts         # HTTP client with retry/auth policies
+│       ├-- logger.ts               # Logging utility (info level default)
+│       +-- requests.ts             # HTTP client with retry logic
+|-- test/                           # Vitest test suite
+|   |-- integration/                # Integration tests
+|   |-- schemas/                    # Schema validation tests
+|   |-- services/                   # Service tests
+|   |-- tools/                      # Tool tests
+|   +-- utils/                      # Utility tests
+|-- dist/                           # Rollup bundled output (ESM)
+|-- build/                          # TypeScript compiled output
+|-- coverage/                       # Test coverage reports
+|-- package.json                    # Project configuration and dependencies
+|-- tsconfig.json                   # TypeScript compiler configuration
++-- vitest.config.ts                # Vitest test configuration
+```
+
+```
 |-- test/                           # Vitest test suite
 |   |-- tools/                      # Tool tests
 |   |-- services/                   # Service tests
@@ -202,6 +224,8 @@ The MagicLane MCP Server follows a modular architecture with clear separation be
 
 #### 1. MCP Server Implementation
 
+The server uses a class-based architecture with centralized tool registration:
+
 ```typescript
 /**
  * Main MCP server implementation
@@ -209,17 +233,26 @@ The MagicLane MCP Server follows a modular architecture with clear separation be
  */
 export class MapServer {
   private server: McpServer;
-  private tools = [new RouteRenderTool(), new RoutePlannerTool(), new IsochroneTool(), new LocationSearchTool()];
+  private tools = [
+    new MapRenderTool(),
+    new RoutePlannerTool(),
+    new RoundTripTool(),
+    new IsochroneTool(),
+    new LocationSearchTool(),
+    new ReverseGeocodeTool(),
+  ];
 
   constructor() {
     this.server = new McpServer({
-      name: 'Magic lane mcp-server',
-      version: '1.0.0',
+      name: NAME,
+      version: VERSION,
     });
-
     this.setupToolHandlers();
   }
 
+  /**
+   * Register all geospatial tools with the MCP server
+   */
   private setupToolHandlers(): void {
     for (const tool of this.tools) {
       tool.register(this.server);
@@ -230,7 +263,75 @@ export class MapServer {
   async start(): Promise<void> {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    logger.info('MagicLane MCP Server started');
+    logger.info(`${NAME} v${VERSION} started on stdio`);
+  }
+}
+```
+
+#### 2. BaseTool Pattern (Template Method)
+
+All tools inherit from an abstract `BaseTool` class that enforces consistent structure and error handling:
+
+```typescript
+/**
+ * Abstract base class for all MCP tools
+ * Enforces consistent structure and error handling across tools
+ */
+export abstract class BaseTool<TSchema extends z.ZodTypeAny> {
+  /** Unique tool identifier */
+  abstract readonly name: string;
+
+  /** Tool description for AI agents */
+  abstract readonly description: string;
+
+  /** Zod schema for input validation */
+  abstract readonly schema: TSchema;
+
+  /**
+   * Execute the tool logic (implemented by subclasses)
+   */
+  protected abstract execute(input: z.infer<TSchema>): Promise<ToolResult>;
+
+  /**
+   * Register this tool with the MCP server
+   * Wraps execution in try/catch for consistent error handling
+   */
+  register(server: McpServer): void {
+    server.tool(this.name, this.description, (this.schema as any).shape, async (input: z.infer<TSchema>) => {
+      try {
+        logger.info(`Executing tool: ${this.name}`);
+        const result = await this.execute(input);
+        logger.info(`Tool ${this.name} completed successfully`);
+        return result;
+      } catch (error) {
+        logger.error(`Error in tool ${this.name}: ${error}`);
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: JSON.stringify({
+                error: error instanceof Error ? error.message : 'Unknown error occurred',
+              }),
+            },
+          ],
+        };
+      }
+    });
+  }
+
+  /** Helper to create text response */
+  protected textResponse(data: unknown): ToolResult {
+    return {
+      content: [{ type: 'text', text: JSON.stringify(data) }],
+    };
+  }
+
+  /** Helper to create image response */
+  protected imageResponse(buffer: Uint8Array, mimeType: string = 'image/png'): ToolResult {
+    const base64Image = Buffer.from(buffer).toString('base64');
+    return {
+      content: [{ type: 'image', data: base64Image, mimeType }],
+    };
   }
 }
 ```
@@ -243,46 +344,56 @@ export class MapServer {
  * Extends abstract BaseTool class for consistent structure
  */
 export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> {
-  readonly name = 'magiclane-location_search';
-  readonly description = 'Search for locations, addresses, and POIs';
+  readonly name = 'location_search';
+  readonly description = 'Use this tool only when the user explicitly asks to search for a place or coordinates';
   readonly schema = SearchParametersSchema;
 
   protected async execute(input: SearchParameters): Promise<ToolResult> {
-    try {
-      // 1. Input already validated by BaseTool
-      // 2. Make API request with retry logic
-      const response = await getSearchContent(input);
-
-      // 3. Return formatted result using helper
-      return this.textResponse(JSON.stringify(response));
-    } catch (error) {
-      return this.textResponse(`Error: ${sanitizeError(error)}`);
-    }
+    const searchResponse = await getSearchContent(input);
+    return this.textResponse(searchResponse);
   }
 }
-
-// Register in MapServer constructor
-this.tools = [new LocationSearchTool(), new RoutePlannerTool(), new RouteRenderTool(), new IsochroneTool()];
 ```
 
 #### 3. Schema Validation with Zod
 
-All inputs are validated using Zod schemas that provide both compile-time types and runtime validation:
+All inputs use Zod schemas for both compile-time types and runtime validation:
 
 ```typescript
+/**
+ * Input parameters schema for search operations
+ */
 export const SearchParametersSchema = z.object({
-  text: z.string().min(1, 'Search query cannot be empty').max(500),
-  maxResults: z.number().int().positive().max(50).default(10),
-  bounds: z
-    .object({
-      north: z.number().min(-90).max(90),
-      south: z.number().min(-90).max(90),
-      east: z.number().min(-180).max(180),
-      west: z.number().min(-180).max(180),
-    })
-    .optional(),
+  text: z.string().describe('Primary search query text (mandatory for all search types)'),
+
+  target: TargetType.describe(
+    "Type of result: 'pois' (Points of Interest), 'addresses' (street addresses), or 'cities'. \
+    IMPORTANT: When searching for POIs (restaurants, shops, landmarks), \
+    you MUST set target to 'pois' AND provide at least one poi_category."
+  ),
+
+  poi_categories: z.array(PoiCategoriesType).optional().describe(
+    "List of POI categories matching the 'text' keyword. \
+    Valid categories: 'gas_stations', 'parking', 'food&drink', 'accommodation', \
+    'medical_services', 'shopping', 'car_services', 'public_transport', 'wiki', \
+    'education', 'entertainment', 'public_services', 'geographic_area', 'business', \
+    'sightseeing', 'religious_places', 'sports', etc."
+  ),
+
+  reference_location: ReferenceLocationSchema.describe(
+    "Reference location for geographic context. Provide either 'coordinates' (preferred) \
+    or 'location_text' (city/region/country name)."
+  ),
+
+  locale: z.string().default('en').describe("ISO 3166-1 language code (default 'en')"),
+
+  limit: z.number().int().positive().default(5).describe(
+    'Maximum number of results to return (default: 5). \
+    Results are automatically ranked by relevance.'
+  ),
 });
 
+/** Type definition inferred from schema */
 export type SearchParameters = z.infer<typeof SearchParametersSchema>;
 ```
 

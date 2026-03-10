@@ -1,94 +1,52 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { IsochroneParameters, IsochroneResponse } from '../schemas/isochrone-parameters.js';
-import { fetchApiResponse, wrapError } from '../utils/requests.js';
+import type { IsochroneAPIResponse, IsochroneParameters, IsochroneResponse } from '../schemas/isochrone-parameters.js';
+import type { Coordinates } from '../schemas/waypoints-parameters.js';
+import { fetchApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { getSearchContent } from './search.js';
-import type { WaypointResponse } from '../schemas/search-parameters.js';
-import { getRenderedFrame } from './map-rendering.js';
-import type { AxiosResponse } from 'axios';
-
-/**
- * Base URL for the MagicLane isochrone API
- */
-const ML_ISOCHRONE_URL = 'https://api.magiclane.net/api/v1/isochrones';
+import { getCoordinateLocation } from './search.js';
+import { getRenderedPath } from './static-map-render.js';
+import { API_ENDPOINTS } from '../config/constants.js';
 
 /** Isochrone API request payload structure */
 interface IsochronePayload {
   transport: string;
   type: string;
-  departure: number[];
+  departure: [number, number];
   ranges: number[];
   avoid: string[];
-  fitness: number;
   geometry: string;
-  emergency: boolean;
   locale: string;
   debug: boolean;
 }
 
 /**
- * Converts isochrone parameters to Magic Lane Isochrone Rest API request payload format
+ * Builds isochrone API request payload.
  *
  * Transforms user-provided isochrone parameters into the specific JSON structure
- * required by the Magic Lane API. Handles coordinate precedence where provided
+ * required by the MagicLane API. Handles coordinate precedence where provided
  * waypoints override parameters.waypoints if available.
  *
  * @param {IsochroneParameters} parameters - User-provided isochrone calculation parameters
- * @param {number[]} waypoints - Resolved coordinate array for departure point [lon, lat]
+ * @param {Coordinates} waypoints - Resolved coordinate array for departure point [lon, lat]
  * @returns {IsochronePayload} API-compatible request payload with transport, ranges, and geometry settings
+ * @internal
  */
-function convertParamsToJson(parameters: IsochroneParameters, waypoints: number[]): IsochronePayload {
+function buildIsochronePayload(parameters: IsochroneParameters, waypoints: Coordinates): IsochronePayload {
   return {
     transport: parameters.transport,
     type: parameters.type,
-    departure: waypoints.length > 0 ? waypoints : [],
+    departure: waypoints,
     ranges: parameters.ranges,
     avoid: parameters.avoid,
-    fitness: parameters.fitness,
     geometry: 'lineString',
-    emergency: parameters.emergency,
     locale: parameters.locale,
     debug: true,
   };
-}
-
-/**
- * Resolves departure location to coordinates for isochrone calculation
- *
- * Handles both coordinate input and text-based location names by performing
- * geocoding when necessary. Returns the coordinate pair for the departure point.
- *
- * @param {IsochroneParameters} isochroneParams - Parameters containing departure location
- * @returns {Promise<number[] | ErrorResponse>} Coordinate array or error
- *
- */
-async function getCoordinateLocation(isochroneParams: IsochroneParameters): Promise<number[] | ErrorResponse> {
-  if (isochroneParams.departure.reference_location.coordinates) {
-    return [
-      isochroneParams.departure.reference_location.coordinates.longitude,
-      isochroneParams.departure.reference_location.coordinates.latitude,
-    ];
-  }
-
-  if (isochroneParams.departure?.text) {
-    const departureInfosList: WaypointResponse[] | ErrorResponse = await getSearchContent(isochroneParams.departure);
-    if (isErrorResponse(departureInfosList)) {
-      return wrapError('Unable to resolve departure location', departureInfosList);
-    }
-
-    if (departureInfosList.length === 0) {
-      return { error: 'Departure location not found.' };
-    }
-
-    return [departureInfosList[0].coordinates.longitude, departureInfosList[0].coordinates.latitude];
-  }
-
-  return { error: 'Departure location not specified - provide coordinates or location text' };
 }
 
 /**
@@ -103,26 +61,23 @@ async function getCoordinateLocation(isochroneParams: IsochroneParameters): Prom
 export async function getIsochroneContent(
   isochroneParams: IsochroneParameters
 ): Promise<IsochroneResponse | ErrorResponse> {
-  const waypoints = await getCoordinateLocation(isochroneParams);
-  if (isErrorResponse(waypoints)) {
+  const waypoints: Coordinates | ErrorResponse = await getCoordinateLocation(isochroneParams.departure);
+  if (!waypoints || isErrorResponse(waypoints)) {
     return waypoints;
   }
-  if (waypoints.length === 0) {
-    return { error: 'Departure location could not be resolved to coordinates' };
-  }
 
-  const payload = convertParamsToJson(isochroneParams, waypoints);
-  const isochroneResponse = await fetchApiResponse(ML_ISOCHRONE_URL, payload);
+  const payload = buildIsochronePayload(isochroneParams, waypoints);
+  const isochroneResponse = await fetchApiResponse<IsochroneAPIResponse>(API_ENDPOINTS.ISOCHRONE, payload);
   if (isErrorResponse(isochroneResponse)) {
     return wrapError('Isochrone API request failed', isochroneResponse);
   }
 
-  const routes: IsochroneResponse[] = isochroneResponse.routes ?? [];
-  if (!routes || routes.length === 0) {
-    return { error: 'No isochrone data returned for this location and parameters' };
+  const routesResult: IsochroneResponse[] = isochroneResponse.routes ?? [];
+  if (routesResult.length === 0) {
+    return createErrorResponse('Unable to compute isochrone using these input parameters', 404);
   }
 
-  return routes[0];
+  return routesResult[0];
 }
 
 /**
@@ -132,16 +87,20 @@ export async function getIsochroneContent(
  * of reachability areas.
  *
  * @param {IsochroneParameters} isochroneParams - Complete isochrone configuration including transport mode and time ranges
- * @returns {Promise<AxiosResponse | ErrorResponse>} Rendered map frame with isochrone overlay, or error details if calculation fails
+ * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
+ * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with isochrone overlay, or error details if calculation fails
  */
-export async function getIsochroneFrame(isochroneParams: IsochroneParameters): Promise<AxiosResponse | ErrorResponse> {
+export async function getIsochroneFrame(
+  isochroneParams: IsochroneParameters,
+  outputFormat: string
+): Promise<Uint8Array | ErrorResponse> {
   const route = await getIsochroneContent(isochroneParams);
   if (isErrorResponse(route)) {
     return route;
   }
 
   const waypoints = route.points.coordinates;
-  const renderResult = await getRenderedFrame(waypoints);
+  const renderResult = await getRenderedPath(waypoints, outputFormat);
 
   return renderResult;
 }

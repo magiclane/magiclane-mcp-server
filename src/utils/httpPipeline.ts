@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -7,9 +7,13 @@ import type { AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import axios from 'axios';
 import { logger } from './logger.js';
 import { config } from '../config/env.js';
+import { HTTP_CONFIG } from '../config/constants.js';
 
 /**
- * Request context passed through the pipeline
+ * Request context passed through the HTTP pipeline.
+ *
+ * Contains metadata about the current HTTP request that is shared across
+ * all middleware policies for tracking, logging, and retry decisions.
  */
 export interface RequestContext {
   url: string;
@@ -19,30 +23,55 @@ export interface RequestContext {
 }
 
 /**
- * Policy interface for HTTP middleware
+ * Policy interface for HTTP middleware.
+ *
+ * Defines the contract for HTTP pipeline middleware that can intercept and modify
+ * requests, responses, or handle errors. Policies are executed in order and can
+ * short-circuit the pipeline by returning specific values.
  */
 export interface HttpPolicy {
   name: string;
+
   /**
-   * Process request before sending
-   * @returns Modified config or undefined to skip modification
+   * Process request before sending.
+   *
+   * Called before the HTTP request is sent, allowing modification of headers,
+   * URL, or other request configuration.
+   *
+   * @param {RequestContext} context - Current request context with metadata
+   * @returns {Promise<AxiosRequestConfig | void>} Modified config to use, or void to keep original config
    */
   onRequest?(context: RequestContext): Promise<AxiosRequestConfig | void>;
 
   /**
-   * Process response after receiving
-   * @returns Modified response or undefined to skip modification
+   * Process response after receiving.
+   *
+   * Called after a successful HTTP response is received, allowing response
+   * transformation or validation.
+   *
+   * @param {AxiosResponse} response - The received HTTP response
+   * @param {RequestContext} context - Current request context with metadata
+   * @returns {Promise<AxiosResponse | void>} Modified response to use, or void to keep original response
    */
   onResponse?(response: AxiosResponse, context: RequestContext): Promise<AxiosResponse | void>;
 
   /**
-   * Handle errors and optionally retry
-   * @returns true to retry, false to propagate error
+   * Handle errors and optionally retry.
+   *
+   * Called when a request fails, allowing custom error handling and retry logic.
+   * Return true to retry the request, false to propagate the error.
+   *
+   * @param {AxiosError} error - The error that occurred
+   * @param {RequestContext} context - Current request context with metadata
+   * @returns {Promise<boolean>} True to retry the request, false to propagate error
    */
   onError?(error: AxiosError, context: RequestContext): Promise<boolean>;
 }
 /**
- * Authentication policy - injects API key header
+ * Authentication policy - injects API key and user agent headers.
+ *
+ * Automatically adds the MagicLane API key from environment configuration and
+ * a user agent identifier to all outgoing requests for authentication and tracking.
  */
 export class AuthPolicy implements HttpPolicy {
   readonly name = 'AuthPolicy';
@@ -55,7 +84,7 @@ export class AuthPolicy implements HttpPolicy {
     context.config.headers = {
       ...context.config.headers,
       Authorization: this.apiKey,
-      'User-Agent': 'magiclane-mcp/1.0.0',
+      'User-Agent': 'magiclane-mcp/1.1.0',
     };
 
     return context.config;
@@ -63,7 +92,11 @@ export class AuthPolicy implements HttpPolicy {
 }
 
 /**
- * Retry policy - automatically retries failed requests
+ * Retry policy - automatically retries failed requests with exponential backoff.
+ *
+ * Implements intelligent retry logic for transient failures (timeouts, connection errors,
+ * and specific HTTP status codes like 429, 500, 502, 503, 504). Uses exponential backoff
+ * to avoid overwhelming the server and respects Retry-After headers for rate limiting.
  */
 export class RetryPolicy implements HttpPolicy {
   readonly name = 'RetryPolicy';
@@ -77,19 +110,22 @@ export class RetryPolicy implements HttpPolicy {
     } = {}
   ) {
     this.options = {
-      maxRetries: 3,
-      retryableStatusCodes: [408, 429, 500, 502, 503, 504],
-      retryDelay: 1000,
-      backoffMultiplier: 2,
+      maxRetries: HTTP_CONFIG.RETRY.MAX_ATTEMPTS,
+      retryableStatusCodes: [...HTTP_CONFIG.RETRY.RETRYABLE_STATUS_CODES],
+      retryDelay: HTTP_CONFIG.RETRY.INITIAL_DELAY_MS,
+      backoffMultiplier: HTTP_CONFIG.RETRY.BACKOFF_MULTIPLIER,
       ...options,
     };
   }
 
   async onError(error: AxiosError, context: RequestContext): Promise<boolean> {
-    const maxRetries = this.options.maxRetries!;
-    const retryableStatusCodes = this.options.retryableStatusCodes!;
+    const { maxRetries, retryableStatusCodes, retryDelay, backoffMultiplier } = this.options;
 
-    // Don't retry if max attempts reached
+    // Don't retry if max attempts reached or options are invalid
+    if (!maxRetries || !retryableStatusCodes || !retryDelay || !backoffMultiplier) {
+      return false;
+    }
+
     if (context.attempt >= maxRetries) {
       logger.warn(`Max retries (${maxRetries}) reached for ${context.url}`);
       return false;
@@ -107,19 +143,19 @@ export class RetryPolicy implements HttpPolicy {
     }
 
     // Calculate delay with exponential backoff
-    const baseDelay = this.options.retryDelay!;
-    const delay = baseDelay * Math.pow(this.options.backoffMultiplier!, context.attempt - 1);
+    const baseDelayMs = retryDelay;
+    const calculatedDelayMs = baseDelayMs * Math.pow(backoffMultiplier, context.attempt - 1);
 
     // Check for Retry-After header (rate limiting)
-    const retryAfter = error.response?.headers['retry-after'];
-    const waitTime = retryAfter ? parseInt(retryAfter) * 1000 : delay;
+    const retryAfterHeader = error.response?.headers['retry-after'];
+    const delayMs = retryAfterHeader ? parseInt(retryAfterHeader) * 1000 : calculatedDelayMs;
 
     logger.info(
-      `Retrying ${context.url} (attempt ${context.attempt}/${maxRetries}) after ${waitTime}ms - ` +
+      `Retrying ${context.url} (attempt ${context.attempt}/${maxRetries}) after ${delayMs}ms - ` +
         `Status: ${error.response?.status || error.code}`
     );
 
-    await this.sleep(waitTime);
+    await this.sleep(delayMs);
     return true;
   }
 
@@ -129,7 +165,10 @@ export class RetryPolicy implements HttpPolicy {
 }
 
 /**
- * Logging policy - logs request/response details
+ * Logging policy - logs request and response details for debugging.
+ *
+ * Captures request initiation, successful responses, and errors with timing information.
+ * Logs include HTTP method, URL, status code, and request duration for performance monitoring.
  */
 export class LoggingPolicy implements HttpPolicy {
   readonly name = 'LoggingPolicy';
@@ -148,7 +187,7 @@ export class LoggingPolicy implements HttpPolicy {
     logger.error(
       `[${context.attempt}] ${error.response?.status || error.code} ${context.url} (${duration}ms) - ${error.message}`
     );
-    return false; // Don't handle, let other policies decide
+    return false;
   }
 }
 

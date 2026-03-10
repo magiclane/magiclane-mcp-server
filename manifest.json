@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "magiclane-mcp-server",
   "display_name": "Magic Lane Maps MCP",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Geospatial MCP server providing location search, route planning, isochrone analysis, and map rendering powered by Magic Lane's global mapping technology.",
   "long_description": "The Magic Lane MCP Server enables AI agents to become geospatially intelligent assistants, capable of providing navigation guidance for pedestrians, cyclists, and drivers. Built on Magic Lane's advanced mapping and routing technology with global map data.",
   "author": {

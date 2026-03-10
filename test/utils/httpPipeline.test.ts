@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -153,6 +153,172 @@ describe('HttpPipeline - Enhanced Coverage', () => {
 
       expect(shouldRetry).toBe(false);
     });
+
+    it('should return false when maxRetries option is zero', async () => {
+      const policy = new RetryPolicy({ maxRetries: 0 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { response: { status: 503, headers: {} } } as any;
+
+      expect(await policy.onError!(error, context)).toBe(false);
+    });
+
+    it('should return false when retryDelay option is zero', async () => {
+      const policy = new RetryPolicy({ retryDelay: 0 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { response: { status: 503, headers: {} } } as any;
+
+      expect(await policy.onError!(error, context)).toBe(false);
+    });
+
+    it('should return false when backoffMultiplier option is zero', async () => {
+      const policy = new RetryPolicy({ backoffMultiplier: 0 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { response: { status: 503, headers: {} } } as any;
+
+      expect(await policy.onError!(error, context)).toBe(false);
+    });
+
+    it('should retry on ECONNABORTED errors', async () => {
+      const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { code: 'ECONNABORTED' } as any;
+
+      expect(await policy.onError!(error, context)).toBe(true);
+    });
+
+    it('should retry on ETIMEDOUT errors', async () => {
+      const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { code: 'ETIMEDOUT' } as any;
+
+      expect(await policy.onError!(error, context)).toBe(true);
+    });
+
+    it('should not retry on unknown error codes without response', async () => {
+      const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = { code: 'ENOTFOUND' } as any;
+
+      expect(await policy.onError!(error, context)).toBe(false);
+    });
+
+    it('should apply exponential backoff delay based on attempt number', async () => {
+      const policy = new RetryPolicy({
+        maxRetries: 5,
+        retryDelay: 100,
+        backoffMultiplier: 2,
+      });
+      const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
+
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 3,
+        startTime: Date.now(),
+      };
+
+      const error = { code: 'ECONNREFUSED' } as any;
+
+      await policy.onError!(error, context);
+
+      // delay = 100 * 2^(3-1) = 100 * 4 = 400
+      expect(sleepSpy).toHaveBeenCalledWith(400);
+      sleepSpy.mockRestore();
+    });
+
+    it('should use Retry-After header delay instead of calculated backoff', async () => {
+      const policy = new RetryPolicy({
+        maxRetries: 3,
+        retryDelay: 100,
+        backoffMultiplier: 2,
+      });
+      const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
+
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 1,
+        startTime: Date.now(),
+      };
+
+      const error = {
+        response: {
+          status: 429,
+          headers: { 'retry-after': '3' },
+        },
+      } as any;
+
+      await policy.onError!(error, context);
+
+      // Retry-After: 3 seconds = 3000ms, ignoring calculated backoff (100ms)
+      expect(sleepSpy).toHaveBeenCalledWith(3000);
+      sleepSpy.mockRestore();
+    });
+
+    it('should use calculated backoff when Retry-After header is absent', async () => {
+      const policy = new RetryPolicy({
+        maxRetries: 3,
+        retryDelay: 50,
+        backoffMultiplier: 3,
+      });
+      const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
+
+      const context = {
+        url: 'https://api.test.com',
+        config: {},
+        attempt: 2,
+        startTime: Date.now(),
+      };
+
+      const error = {
+        response: {
+          status: 500,
+          headers: {},
+        },
+      } as any;
+
+      await policy.onError!(error, context);
+
+      // delay = 50 * 3^(2-1) = 50 * 3 = 150
+      expect(sleepSpy).toHaveBeenCalledWith(150);
+      sleepSpy.mockRestore();
+    });
   });
 
   describe('LoggingPolicy', () => {
@@ -210,6 +376,59 @@ describe('HttpPipeline - Enhanced Coverage', () => {
 
       expect(shouldHandle).toBe(false);
     });
+
+    it('should log error with response status, url, duration and message', async () => {
+      const policy = new LoggingPolicy();
+      const { logger } = await import('../../src/utils/logger.js');
+      const errorSpy = vi.spyOn(logger, 'error');
+
+      const context = {
+        url: 'https://api.test.com/route',
+        config: {},
+        attempt: 2,
+        startTime: Date.now() - 150,
+      };
+
+      const error = {
+        response: { status: 502, headers: {} },
+        message: 'Bad Gateway',
+      } as any;
+
+      const shouldHandle = await policy.onError!(error, context);
+
+      expect(shouldHandle).toBe(false);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^\[2\] 502 https:\/\/api\.test\.com\/route \(\d+ms\) - Bad Gateway$/)
+      );
+
+      errorSpy.mockRestore();
+    });
+
+    it('should log error.code when response status is absent', async () => {
+      const policy = new LoggingPolicy();
+      const { logger } = await import('../../src/utils/logger.js');
+      const errorSpy = vi.spyOn(logger, 'error');
+
+      const context = {
+        url: 'https://api.test.com/search',
+        config: {},
+        attempt: 1,
+        startTime: Date.now() - 50,
+      };
+
+      const error = {
+        code: 'ECONNREFUSED',
+        message: 'Connection refused',
+      } as any;
+
+      await policy.onError!(error, context);
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringMatching(/^\[1\] ECONNREFUSED https:\/\/api\.test\.com\/search \(\d+ms\) - Connection refused$/)
+      );
+
+      errorSpy.mockRestore();
+    });
   });
 
   describe('HttpPipeline', () => {
@@ -239,6 +458,101 @@ describe('HttpPipeline - Enhanced Coverage', () => {
           data: { name: 'test' },
         })
       );
+    });
+
+    it('should apply onResponse policies', async () => {
+      const customPolicy = {
+        name: 'CustomPolicy',
+        onResponse: vi.fn(async (response, context) => {
+          return { ...response, data: { modified: true } };
+        }),
+      };
+
+      const pipeline = new HttpPipeline().use(customPolicy);
+      const mockResponse = { data: { result: 'original' }, status: 200 };
+      vi.mocked(axios).mockResolvedValue(mockResponse);
+
+      const result = await pipeline.get('https://api.test.com');
+
+      expect(customPolicy.onResponse).toHaveBeenCalled();
+      expect(result.data).toEqual({ modified: true });
+    });
+
+    it('should throw non-axios errors', async () => {
+      const pipeline = new HttpPipeline();
+      const genericError = new Error('Non-Axios error');
+      vi.mocked(axios).mockRejectedValue(genericError);
+
+      await expect(pipeline.post('https://api.test.com', {})).rejects.toThrow('Non-Axios error');
+    });
+
+    it('should not retry when policy returns false', async () => {
+      const customPolicy = {
+        name: 'NoRetryPolicy',
+        onError: vi.fn(async () => false),
+      };
+
+      const pipeline = new HttpPipeline().use(customPolicy);
+      const axiosError: any = new Error('Request failed');
+      axiosError.isAxiosError = true;
+      axiosError.response = { status: 500 };
+
+      vi.mocked(axios).mockRejectedValue(axiosError);
+      // Mock axios.isAxiosError to recognize our error
+      (axios.isAxiosError as any) = vi.fn(() => true);
+
+      await expect(pipeline.post('https://api.test.com', {})).rejects.toThrow();
+
+      expect(customPolicy.onError).toHaveBeenCalledTimes(1);
+      expect(axios).toHaveBeenCalledTimes(1);
+    });
+
+    it('should increment attempt counter and reset startTime on retry', async () => {
+      const retryPolicy = {
+        name: 'RetryTestPolicy',
+        onError: vi.fn(async (error, context) => {
+          // Only retry once
+          return context.attempt < 2;
+        }),
+      };
+
+      const requestPolicy = {
+        name: 'RequestTracker',
+        onRequest: vi.fn(async (context) => {
+          return context.config;
+        }),
+      };
+
+      const pipeline = new HttpPipeline().use(requestPolicy).use(retryPolicy);
+
+      const axiosError: any = new Error('Server error');
+      axiosError.isAxiosError = true;
+      axiosError.response = { status: 503 };
+
+      let callCount = 0;
+      vi.mocked(axios).mockImplementation(async () => {
+        callCount++;
+        if (callCount === 1) {
+          throw axiosError;
+        }
+        return { data: { success: true }, status: 200 };
+      });
+
+      (axios.isAxiosError as any) = vi.fn(() => true);
+
+      const result = await pipeline.get('https://api.test.com');
+
+      // Verify successful retry
+      expect(result.status).toBe(200);
+      expect(callCount).toBe(2);
+      expect(retryPolicy.onError).toHaveBeenCalledTimes(1);
+
+      // Verify onRequest was called twice (initial + retry)
+      expect(requestPolicy.onRequest).toHaveBeenCalledTimes(2);
+
+      // Verify attempt counter was incremented
+      const secondCall = requestPolicy.onRequest.mock.calls[1][0];
+      expect(secondCall.attempt).toBe(2);
     });
   });
 });

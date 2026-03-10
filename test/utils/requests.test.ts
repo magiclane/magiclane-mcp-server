@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -34,7 +34,7 @@ describe('HTTP Request Utilities', () => {
           headers: expect.objectContaining({
             'Content-Type': 'application/json',
           }),
-          timeout: 30000,
+          timeout: 40000,
         })
       );
     });
@@ -48,9 +48,8 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchApiResponse('https://api.test.com', {});
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('Network error');
-      }
+      expect((result as any).error).toContain('Network error');
+      expect((result as any).status_code).toBe(503);
     });
 
     it('should handle timeout errors', async () => {
@@ -62,9 +61,8 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchApiResponse('https://api.test.com', {});
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('timed out');
-      }
+      expect((result as any).error).toContain('timed out');
+      expect((result as any).status_code).toBe(408);
     });
 
     it('should handle API error responses', async () => {
@@ -81,9 +79,8 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchApiResponse('https://api.test.com', {});
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('500');
-      }
+      expect((result as any).error).toContain('500');
+      expect((result as any).status_code).toBe(500);
     });
   });
 
@@ -101,7 +98,7 @@ describe('HTTP Request Utilities', () => {
           headers: expect.objectContaining({
             'Content-Type': 'application/json',
           }),
-          timeout: 30000,
+          timeout: 40000,
         })
       );
     });
@@ -115,6 +112,7 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchGetApiResponse('https://api.test.com/missing');
 
       expect(result).toHaveProperty('error');
+      expect((result as any).status_code).toBe(503);
     });
 
     it('should handle 404 errors', async () => {
@@ -131,25 +129,21 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchGetApiResponse('https://api.test.com/missing');
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('404');
-      }
+      expect((result as any).error).toContain('404');
+      expect((result as any).status_code).toBe(404);
     });
   });
 
   describe('fetchImageBuffer', () => {
     it('should fetch image with arraybuffer response', async () => {
       const mockBuffer = Buffer.from('image-data');
-      const mockResponse = {
-        data: mockBuffer,
-        status: 200,
-        headers: { 'content-type': 'image/jpeg' },
-      };
+      const mockResponse = { data: mockBuffer };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockResolvedValue(mockResponse as any);
 
       const result = await fetchImageBuffer('https://render.test.com', { width: 800, height: 600 });
 
-      expect(result).toEqual(mockResponse);
+      expect(result).toBeInstanceOf(Uint8Array);
+      expect(result).toEqual(new Uint8Array(mockBuffer));
       expect(httpPipelineModule.httpPipeline.post).toHaveBeenCalledWith(
         'https://render.test.com',
         { width: 800, height: 600 },
@@ -158,7 +152,7 @@ describe('HTTP Request Utilities', () => {
             'Content-Type': 'application/json',
           }),
           responseType: 'arraybuffer',
-          timeout: 30000,
+          timeout: 40000,
         })
       );
     });
@@ -172,6 +166,7 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchImageBuffer('https://render.test.com', {});
 
       expect(result).toHaveProperty('error');
+      expect((result as any).status_code).toBe(503);
     });
 
     it('should handle invalid image responses', async () => {
@@ -188,9 +183,8 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchImageBuffer('https://render.test.com', {});
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('400');
-      }
+      expect((result as any).error).toContain('400');
+      expect((result as any).status_code).toBe(400);
     });
   });
 
@@ -217,9 +211,84 @@ describe('HTTP Request Utilities', () => {
       const result = await fetchApiResponse('https://api.test.com', {});
 
       expect(result).toHaveProperty('error');
-      if ('error' in result) {
-        expect(result.error).toContain('500');
-      }
+      expect((result as any).error).toContain('500');
+      expect((result as any).status_code).toBe(500);
+    });
+
+    it('should handle ECONNREFUSED errors', async () => {
+      const connRefusedError = new Error('Connection refused');
+      (connRefusedError as any).code = 'ECONNREFUSED';
+      (connRefusedError as any).isAxiosError = true;
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(connRefusedError);
+
+      const result = await fetchApiResponse('https://api.test.com', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('Connection to the server failed');
+      expect((result as any).error).toContain('service may be unavailable');
+      expect((result as any).status_code).toBe(503);
+    });
+
+    it('should handle request errors without response', async () => {
+      const requestError = new Error('Request setup failed');
+      (requestError as any).isAxiosError = true;
+      (requestError as any).message = 'Request configuration error';
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(requestError);
+
+      const result = await fetchApiResponse('https://api.test.com', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('Request error');
+      expect((result as any).status_code).toBe(500);
+    });
+
+    it('should handle non-axios errors', async () => {
+      const genericError = new Error('Unknown error type');
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(genericError);
+
+      const result = await fetchApiResponse('https://api.test.com', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('Unexpected error');
+      expect((result as any).status_code).toBe(500);
+    });
+
+    it('should truncate long error details', async () => {
+      const longData = 'x'.repeat(600);
+      const longDataError = {
+        isAxiosError: true,
+        response: {
+          status: 400,
+          statusText: 'Bad Request',
+          data: longData,
+        },
+      };
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(longDataError as any);
+
+      const result = await fetchApiResponse('https://api.test.com', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error.length).toBeLessThan(600);
+      expect((result as any).error).toContain('...');
+      expect((result as any).status_code).toBe(400);
+    });
+
+    it('should convert non-string non-object response data via String()', async () => {
+      const numericDataError = {
+        isAxiosError: true,
+        response: {
+          status: 422,
+          statusText: 'Unprocessable Entity',
+          data: 42,
+        },
+      };
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(numericDataError as any);
+
+      const result = await fetchApiResponse('https://api.test.com', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('HTTP 422 Unprocessable Entity: 42');
+      expect((result as any).status_code).toBe(422);
     });
   });
 });

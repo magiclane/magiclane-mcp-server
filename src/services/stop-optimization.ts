@@ -1,9 +1,9 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { WaypointResponse } from '../schemas/search-parameters.js';
+import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 import type {
   StopOptimizationResponse,
   VRPOptimizationPayload,
@@ -15,13 +15,11 @@ import {
   DEFAULT_VRP_VEHICLE_CONSTRAINTS,
   DEFAULT_VRP_ORDER_PARAMS,
 } from '../schemas/stop-optimization-parameters.js';
+
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { fetchApiResponse, fetchGetApiResponse, wrapError } from '../utils/requests.js';
-
-/** MagicLane fleet management API endpoint for route optimization */
-const STOP_OPTIMIZER_URL = 'https://fleetmanagement.magiclaneapis.com/v1/optimize';
-const STOP_OPTIMIZER_STATUS_URL = 'https://fleetmanagement.magiclaneapis.com/v1/requests';
+import { fetchApiResponse, fetchGetApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
+import { API_ENDPOINTS, HTTP_CONFIG, WAYPOINT_DEFAULTS } from '../config/constants.js';
 
 /** VRP solution result structure */
 interface VRPSolutionResult {
@@ -41,14 +39,14 @@ interface VRPSolutionResult {
  * VRP optimization API, including location coordinates, time windows,
  * and service parameters.
  *
- * @param waypointElement - Waypoint element with coordinates and metadata
- * @param orderId - Unique identifier for the order
+ * @param {WaypointResponse} waypointElement - Waypoint element with coordinates and metadata
+ * @param {number} orderId - Unique identifier for the order
  * @returns {VRPOrder} VRP-formatted order object
  */
 function convertWaypointToVrpOrder(waypointElement: WaypointResponse, orderId: number): VRPOrder {
   return {
     alias: waypointElement.name,
-    location: [waypointElement.coordinates.latitude, waypointElement.coordinates.longitude], // [lat, lng] format for API
+    location: [waypointElement.coordinates[1], waypointElement.coordinates[0]], // [lat, lng] format for API
     ...DEFAULT_VRP_ORDER_PARAMS,
     customData: orderId,
   };
@@ -61,8 +59,8 @@ function convertWaypointToVrpOrder(waypointElement: WaypointResponse, orderId: n
  * starting point, destination, vehicle specifications, and optimization
  * parameters. Configured for stop sequencing optimization.
  *
- * @param startingPoint - Route origin waypoint with coordinates
- * @param endPoint - Route destination waypoint with coordinates
+ * @param {WaypointResponse} startingPoint - Route origin waypoint with coordinates
+ * @param {WaypointResponse} endPoint - Route destination waypoint with coordinates
  * @returns {VRPOptimizationPayload} Base VRP payload structure ready for order insertion
  */
 function buildPayload(startingPoint: WaypointResponse, endPoint: WaypointResponse): VRPOptimizationPayload {
@@ -72,13 +70,13 @@ function buildPayload(startingPoint: WaypointResponse, endPoint: WaypointRespons
     departures: [
       {
         alias: 'Starting point',
-        location: [startingPoint.coordinates.latitude, startingPoint.coordinates.longitude],
+        location: [startingPoint.coordinates[1], startingPoint.coordinates[0]],
       },
     ],
     destinations: [
       {
         alias: 'End point',
-        location: [endPoint.coordinates.latitude, endPoint.coordinates.longitude],
+        location: [endPoint.coordinates[1], endPoint.coordinates[0]],
       },
     ],
     vehicles: [DEFAULT_VRP_VEHICLE],
@@ -100,8 +98,8 @@ function buildPayload(startingPoint: WaypointResponse, endPoint: WaypointRespons
  * Combines user-defined waypoints with discovered stops for comprehensive
  * route optimization.
  *
- * @param foundPOIs - Array of discovered stops/POIs along the route to be included in optimization
- * @param fixedWaypoints - Existing route waypoints including start and end points
+ * @param {WaypointResponse[]} foundPOIs - Array of discovered stops/POIs along the route to be included in optimization
+ * @param {WaypointResponse[]} fixedWaypoints - Existing route waypoints including start and end points
  * @returns {Promise<WaypointResponse[] | ErrorResponse>} Promise resolving to optimally ordered array of stops
  */
 export async function orderStopsViaVRPOptimization(
@@ -127,49 +125,56 @@ export async function orderStopsViaVRPOptimization(
   }
 
   // Submit to VRP optimization service
-  const optimizeResult = await fetchApiResponse(STOP_OPTIMIZER_URL, payload);
+  const optimizeResult = await fetchApiResponse<StopOptimizationResponse>(
+    API_ENDPOINTS.FLEET_MANAGEMENT.OPTIMIZE,
+    payload
+  );
   if (isErrorResponse(optimizeResult)) {
     return wrapError('VRP optimization request failed', optimizeResult);
   }
 
-  let optimizationStatus: StopOptimizationResponse = optimizeResult as StopOptimizationResponse;
+  let optimizationStatus: StopOptimizationResponse = optimizeResult;
 
   let attempts = 0;
-  const maxAttempts = 60; // 30 seconds max (60 * 500ms)
+  const maxAttempts = HTTP_CONFIG.VRP_POLLING.MAX_ATTEMPTS;
 
   while (optimizationStatus && optimizationStatus.status !== 2 && optimizationStatus.status !== 3) {
     if (attempts++ >= maxAttempts) {
-      return { error: 'VRP optimization request timed out after 30 seconds' };
+      return wrapError('VRP optimization request timed out', createErrorResponse('Timeout', 504));
     }
 
-    // Wait 500 milliseconds before polling for status update
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Wait for polling interval before status update
+    await new Promise((resolve) => setTimeout(resolve, HTTP_CONFIG.VRP_POLLING.POLL_INTERVAL_MS));
 
-    const currentStatus = await fetchGetApiResponse(`${STOP_OPTIMIZER_STATUS_URL}/${optimizationStatus.id}`);
+    const currentStatus = await fetchGetApiResponse<StopOptimizationResponse>(
+      `${API_ENDPOINTS.FLEET_MANAGEMENT.STATUS}/${optimizationStatus.id}`
+    );
     if (isErrorResponse(currentStatus)) {
       return wrapError('Failed to poll optimization status', currentStatus);
     }
     optimizationStatus = currentStatus as StopOptimizationResponse;
   }
 
-  const result = await fetchGetApiResponse(`${STOP_OPTIMIZER_URL}/${optimizationStatus.solutionId}/solution`);
+  const result = await fetchGetApiResponse<VRPSolutionResult>(
+    `${API_ENDPOINTS.FLEET_MANAGEMENT.OPTIMIZE}/${optimizationStatus.solutionId}/solution`
+  );
   if (isErrorResponse(result)) {
     return wrapError('Failed to retrieve optimization solution', result);
   }
 
   const resultData = result as VRPSolutionResult;
   if (!resultData || !resultData.routes || resultData.routes.length === 0) {
-    return { error: 'VRP optimization returned no routes - stops could not be ordered' };
+    return createErrorResponse('Unable to optimize stops along the route.', 500);
   }
 
   // Transform optimized results back to waypoint format
   const optimizedWaypoints: WaypointResponse[] = resultData.routes[0].orders.map(({ alias, location, customData }) => ({
     name: alias,
-    coordinates: { longitude: location[1], latitude: location[0] }, // Convert back to object format
-    description: foundPOIs[Number(customData)]?.description || '',
-    address: foundPOIs[Number(customData)]?.address || undefined,
+    coordinates: [location[1], location[0]] as Coordinates, // Convert back to object format
+    description: foundPOIs[Number(customData)]?.description ?? WAYPOINT_DEFAULTS.DESCRIPTION,
+    address: foundPOIs[Number(customData)]?.address ?? WAYPOINT_DEFAULTS.ADDRESS,
     contact: foundPOIs[Number(customData)]?.contact,
-    native_name: foundPOIs[Number(customData)]?.native_name || '',
+    native_name: foundPOIs[Number(customData)]?.native_name ?? WAYPOINT_DEFAULTS.NATIVE_NAME,
   }));
 
   return optimizedWaypoints;

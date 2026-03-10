@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -56,23 +56,11 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Paris',
-        reference_location: {
-          coordinates: { longitude: 2.3522, latitude: 48.8566 },
-          location_text: 'France',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
       ranges: [300, 600, 900],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
@@ -115,23 +103,11 @@ describe('Isochrone Service', () => {
       transport: 'bike',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Vienna',
-        reference_location: {
-          coordinates: { longitude: 16.373819, latitude: 48.208176 },
-          location_text: 'Austria',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 16.373819, latitude: 48.208176 },
       },
       ranges: [600, 1200],
       avoid: [],
-      fitness: 0.8,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
@@ -173,23 +149,11 @@ describe('Isochrone Service', () => {
       transport: 'pedestrian',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'London',
-        reference_location: {
-          coordinates: { longitude: -0.127765, latitude: 51.507446 },
-          location_text: 'UK',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: -0.127765, latitude: 51.507446 },
       },
       ranges: [300, 600],
       avoid: [],
-      fitness: 0.6,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
@@ -211,33 +175,30 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Invalid Location',
-        reference_location: {
-          coordinates: { longitude: 0, latitude: 0 },
-          location_text: 'Nowhere',
+        location: {
+          text: 'Invalid Location',
+          reference_location: {
+            coordinates: { longitude: 0, latitude: 0 },
+          },
+          target: 'addresses',
+          locale: 'en',
+          limit: 5,
         },
-        is_country_reference: false,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
       },
       ranges: [300],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(
-        result.error.includes('No isochrone data returned') || result.error.includes('Isochrone API request failed')
-      ).toBe(true);
-    }
+    expect(
+      (result as any).error.includes('Unable to resolve location') ||
+        (result as any).error.includes('Unable to compute isochrone using these input parameters.') ||
+        (result as any).error.includes('Isochrone API request failed')
+    ).toBe(true);
+    expect((result as any).status_code).toBe(404);
   });
 
   it('should handle isochrone with avoidance parameters', async () => {
@@ -268,23 +229,11 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Paris',
-        reference_location: {
-          coordinates: { longitude: 2.3522, latitude: 48.8566 },
-          location_text: 'France',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
       ranges: [900],
       avoid: ['highway', 'toll'],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
@@ -299,76 +248,109 @@ describe('Isochrone Service', () => {
     expect(result.bbox).toHaveLength(4);
   });
 
-  it('should handle errors in isochrone frame generation', async () => {
-    mockApiResponse = {
-      error: 'Unable to generate an isochrone, the departure coordinate or location was not found.',
+  it('should generate isochrone frame successfully', async () => {
+    const mockIsochroneResponse = {
+      routes: [
+        {
+          distance: 15000,
+          time: 900,
+          bbox: [2.2, 48.7, 2.5, 49.0],
+          points: {
+            type: 'polyline',
+            polyline: 'u{~vFswjM_@_@_@_@_@_@_@_@',
+            coordinates: [
+              [2.3, 48.8, 0],
+              [2.4, 48.8, 0],
+              [2.4, 48.9, 0],
+              [2.3, 48.9, 0],
+              [2.3, 48.8, 0],
+            ],
+          },
+        },
+      ],
     };
+
+    mockApiResponse = mockIsochroneResponse;
+
+    // Mock the getRenderedPath function
+    const mockRenderResult = new Uint8Array([0x89, 0x50, 0x4e, 0x47]); // PNG header bytes
+
+    vi.spyOn(await import('../../src/services/static-map-render.js'), 'getRenderedPath').mockResolvedValue(
+      mockRenderResult
+    );
 
     const parameters: IsochroneParameters = {
-      departure: {
-        type: 'free_text',
-        text: 'Rome',
-        reference_location: { location_text: 'Italy' },
-        is_country_reference: false,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
-      },
-      type: 'fastest',
       transport: 'car',
-      ranges: [300],
+      type: 'fastest',
+      departure: {
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
+      },
+      ranges: [300, 600, 900],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
-    const result = await getIsochroneFrame(parameters);
+    const result = await getIsochroneFrame(parameters, 'png');
 
-    if ('error' in result) {
-      expect(result.error).toContain(
-        'Unable to generate an isochrone, the departure coordinate or location was not found.'
-      );
+    expect(result).toBeDefined();
+    expect(result).not.toHaveProperty('error');
+    if (!('error' in result)) {
+      expect(result).toBeInstanceOf(Uint8Array);
+      expect(result.length).toBeGreaterThan(0);
     }
   });
 
-  it('should handle departure location not found (empty results)', async () => {
-    // Mock search returning empty results
-    const searchModule = await import('../../src/services/search.js');
-    const originalGetSearchContent = searchModule.getSearchContent;
+  it('should handle errors in isochrone frame generation', async () => {
+    mockApiResponse = {
+      error: 'Unable to generate an isochrone, the departure coordinate or location was not found.',
+      status_code: 404,
+    };
 
-    vi.spyOn(searchModule, 'getSearchContent').mockResolvedValue([]);
+    const parameters: IsochroneParameters = {
+      departure: {
+        location: {
+          text: 'Rome',
+          reference_location: { location_text: 'Italy' },
+          target: 'cities',
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      type: 'fastest',
+      transport: 'car',
+      ranges: [300],
+      avoid: [],
+      locale: 'en',
+    };
+
+    const result = await getIsochroneFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain(
+      'Unable to generate an isochrone, the departure coordinate or location was not found.'
+    );
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle departure location not found (empty results)', async () => {
+    mockApiResponse = { routes: [] };
 
     const parameters: IsochroneParameters = {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'NonexistentPlace12345',
-        reference_location: { location_text: 'Nowhere' },
-        is_country_reference: false,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 0, latitude: 0 },
       },
       ranges: [300],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toBe('Departure location not found.');
-    }
-
-    // Restore original
-    vi.mocked(searchModule.getSearchContent).mockRestore();
+    expect((result as any).error).toContain('Unable to compute isochrone using these input parameters');
+    expect((result as any).status_code).toBe(404);
   });
 
   it('should handle departure location not specified (no coordinates or text)', async () => {
@@ -376,64 +358,45 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: '',
-        reference_location: {},
-        is_country_reference: false,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        location: {
+          text: '',
+          reference_location: { location_text: 'France' },
+          target: 'addresses',
+          locale: 'en',
+          limit: 5,
+        },
       },
       ranges: [300],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toBe('Departure location not specified - provide coordinates or location text');
-    }
+    expect((result as any).error).toContain('Location must specify either coordinates');
+    expect((result as any).status_code).toBe(400);
   });
 
   it('should handle waypoints resolution failure (empty waypoints array)', async () => {
-    // Mock search to return error
-    const searchModule = await import('../../src/services/search.js');
-
-    vi.spyOn(searchModule, 'getSearchContent').mockResolvedValue({ error: 'Search failed' });
+    mockApiResponse = { routes: [] };
 
     const parameters: IsochroneParameters = {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Paris',
-        reference_location: { location_text: 'France' },
-        is_country_reference: false,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
       ranges: [300],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toContain('Unable to resolve departure location');
-    }
-
-    vi.mocked(searchModule.getSearchContent).mockRestore();
+    expect((result as any).error).toContain('Unable to compute isochrone using these input parameters');
+    expect((result as any).status_code).toBe(404);
   });
 
   it('should handle API returning routes with length 0', async () => {
@@ -443,31 +406,26 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Paris',
-        reference_location: {
-          coordinates: { longitude: 2.3522, latitude: 48.8566 },
-          location_text: 'France',
+        location: {
+          text: 'Paris',
+          reference_location: {
+            coordinates: { longitude: 2.3522, latitude: 48.8566 },
+          },
+          target: 'cities',
+          locale: 'en',
+          limit: 5,
         },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
       },
       ranges: [300],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toBe('No isochrone data returned for this location and parameters');
-    }
+    expect((result as any).error).toBe("Unable to resolve location: No results found for 'Paris' location.");
+    expect((result as any).status_code).toBe(404);
   });
 
   it('should handle API returning undefined routes', async () => {
@@ -477,97 +435,59 @@ describe('Isochrone Service', () => {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Berlin',
-        reference_location: {
-          coordinates: { longitude: 13.405, latitude: 52.52 },
-          location_text: 'Germany',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 13.405, latitude: 52.52 },
       },
       ranges: [600],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: false,
     };
 
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toBe('No isochrone data returned for this location and parameters');
-    }
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters');
+    expect((result as any).status_code).toBe(404);
   });
 
-  it('should handle successful isochrone frame generation', async () => {
-    const mockIsochroneResponse = {
-      routes: [
-        {
-          distance: 10000,
-          time: 600,
-          bbox: [2.2, 48.7, 2.5, 49.0],
-          points: {
-            type: 'lineString',
-            polyline: 'encoded_polyline',
-            coordinates: [
-              [2.3, 48.8, 0],
-              [2.4, 48.85, 0],
-              [2.35, 48.9, 0],
-            ],
-          },
-        },
-      ],
-    };
-
-    mockApiResponse = mockIsochroneResponse;
-
-    // Mock getRenderedFrame
-    const renderingModule = await import('../../src/services/map-rendering.js');
-    const mockFrameResponse = {
-      data: Buffer.from('fake-image-data'),
-      status: 200,
-      statusText: 'OK',
-      headers: {},
-      config: {},
-    };
-
-    vi.spyOn(renderingModule, 'getRenderedFrame').mockResolvedValue(mockFrameResponse as any);
+  it('should handle API returning empty routes array', async () => {
+    mockApiResponse = { routes: [] };
 
     const parameters: IsochroneParameters = {
       transport: 'car',
       type: 'fastest',
       departure: {
-        type: 'free_text',
-        text: 'Paris',
-        reference_location: {
-          coordinates: { longitude: 2.3522, latitude: 48.8566 },
-          location_text: 'France',
-        },
-        is_country_reference: true,
-        locale: 'en',
-        max_results: 5,
-        estimate_hno: true,
+        coordinates: { longitude: 0, latitude: 0 },
       },
       ranges: [600],
       avoid: [],
-      fitness: 0.5,
-      emergency: false,
       locale: 'en',
-      should_render_polygons: true,
     };
 
-    const result = await getIsochroneFrame(parameters);
+    const result = await getIsochroneContent(parameters);
 
-    expect(result).not.toHaveProperty('error');
-    if ('data' in result) {
-      expect(result.status).toBe(200);
-    }
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters');
+    expect((result as any).status_code).toBe(404);
+  });
 
-    vi.mocked(renderingModule.getRenderedFrame).mockRestore();
+  it('should handle error response from isochrone API', async () => {
+    mockApiResponse = { error: 'Invalid parameters', status_code: 400 };
+
+    const parameters: IsochroneParameters = {
+      transport: 'car',
+      type: 'fastest',
+      departure: {
+        coordinates: { longitude: 13.405, latitude: 52.52 },
+      },
+      ranges: [600],
+      avoid: [],
+      locale: 'en',
+    };
+
+    const result = await getIsochroneContent(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Isochrone API request failed: Invalid parameters');
+    expect((result as any).status_code).toBe(400);
   });
 });

@@ -1,36 +1,45 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { SearchParameters, WaypointResponse } from '../schemas/search-parameters.js';
-import { fetchApiResponse } from '../utils/requests.js';
+import type { SearchParameters } from '../schemas/search-parameters.js';
+import type {
+  Coordinates,
+  SearchAPIResponse,
+  WaypointLocationParameters,
+  WaypointResponse,
+} from '../schemas/waypoints-parameters.js';
+import { fetchApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-
-/** Base URL for MagicLane Search API endpoint */
-const ML_SEARCH_URL = 'https://api.magiclane.net/api/v1/search';
+import { TargetType } from '../types/enums.js';
+import { API_ENDPOINTS } from '../config/constants.js';
 
 /** Search API request payload structure */
 interface SearchPayload {
-  type: string;
   text: string;
-  target?: string[];
-  poi_categs?: string[];
-  ref_location?: [number, number];
+  target: string[];
+  categories?: string[];
+  at?: [number, number];
   locale: string;
-  exact_match: boolean;
-  max_results: number;
+  exact: boolean;
+  limit: number;
   debug: boolean;
   fuzzy: boolean;
-  estimate_hno: boolean;
 }
 
 /**
- * Safely build the combined text for the search request.
+ * Safely builds the combined search text while avoiding duplication.
  *
- * If the reference_location is already contained in the text (case-insensitive),
- * we avoid duplicating it (e.g. "Paris, France, Paris, France").
+ * Combines the primary search text with a reference location, checking for
+ * case-insensitive duplicates to prevent redundant text like "Paris, France, Paris, France".
+ *
+ * @param {string} text - Primary search query text
+ * @param {string} referenceLocation - Reference location to append (city, region, or country)
+ * @returns {string} Combined search text with duplicates removed
+ *
+ * @internal
  */
 function buildSearchText(text: string, referenceLocation: string): string {
   const base = text.trim();
@@ -53,167 +62,198 @@ function buildSearchText(text: string, referenceLocation: string): string {
 /**
  * Converts search parameters to MagicLane API request format.
  *
- * Transforms internal search parameters into the JSON payload format
- * expected by the MagicLane search API, handling optional fields and
- * parameter mapping for optimal search results.
+ * Transforms internal search parameters into the JSON payload structure expected by
+ * the MagicLane Search API. Handles coordinate conversion, category mapping, and
+ * combines reference location text with the primary query.
  *
- * @param parameters - Structured search parameters with query details
- * @returns Formatted JSON payload for the search API request
+ * @param {SearchParameters} parameters - Structured search parameters including text, target type, and reference location
+ * @returns {SearchPayload} Formatted JSON payload ready for API submission
+ *
+ * @internal
  */
-function convertParamsToJson(parameters: SearchParameters): SearchPayload {
+function buildSearchPayload(parameters: SearchParameters): SearchPayload {
   return {
-    type: parameters.type,
     text: buildSearchText(parameters.text, parameters.reference_location.location_text || ''),
-    target: parameters.target,
-    poi_categs: parameters.poi_categories,
-    ref_location: parameters.reference_location.coordinates
+    target: [parameters.target],
+    categories: parameters.poi_categories,
+    at: parameters.reference_location.coordinates
       ? [parameters.reference_location.coordinates.longitude, parameters.reference_location.coordinates.latitude]
       : undefined,
     locale: parameters.locale,
-    exact_match: false,
-    max_results: parameters.max_results,
+    exact: false,
+    limit: parameters.limit,
     debug: true,
     fuzzy: true,
-    estimate_hno: parameters.estimate_hno,
   };
 }
 
 /**
- * Transforms API search response to match our schema format
- * Converts coordinate arrays to coordinate objects
+ * Performs city-based location search using free-text query.
  *
- * @param apiResponse - Raw API response with array coordinates
- * @returns Transformed response with object coordinates
+ * Simplified search function that specifically targets city names for
+ * resolving reference locations. Returns only the first matching city result.
+ * Primarily used internally for converting place names to coordinates.
+ *
+ * @param {string} searchText - Free-form city or location name
+ * @returns {Promise<WaypointResponse | ErrorResponse>} Promise resolving to first city match or error
  */
-function transformSearchResponse(apiResponse: any): WaypointResponse {
-  return {
-    ...apiResponse,
-    coordinates: Array.isArray(apiResponse.coordinates)
-      ? { longitude: apiResponse.coordinates[0], latitude: apiResponse.coordinates[1] }
-      : apiResponse.coordinates,
-  };
-}
-
-/**
- * Performs free-text location search using the MagicLane search API.
- *
- * Executes a simple text-based search for locations, addresses, or POIs
- * without structured parameters. Ideal for user input handling and
- * autocomplete functionality.
- *
- * @param searchText - Free-form search query text
- * @returns {Promise<WaypointResponse | ErrorResponse>} Promise resolving to search results or error response
- */
-export async function getFreeSearch(searchText: string): Promise<WaypointResponse | ErrorResponse> {
-  const payload = { text: searchText };
-  const requestResponse = await fetchApiResponse(ML_SEARCH_URL, payload);
+export async function searchCityByName(searchText: string): Promise<WaypointResponse | ErrorResponse> {
+  const payload = { text: searchText, target: [TargetType.Enum.cities] };
+  const requestResponse = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
   if (isErrorResponse(requestResponse)) {
     return requestResponse;
   }
 
-  if (!requestResponse.results || requestResponse.results.length === 0) {
-    return { error: 'No results found for this location.' } as ErrorResponse;
+  const waypointsResults: WaypointResponse[] = requestResponse.results ?? [];
+  if (waypointsResults.length === 0) {
+    return createErrorResponse(`No results found for '${searchText}' location.`, 404);
   }
 
-  return transformSearchResponse(requestResponse.results[0]);
+  return waypointsResults[0];
 }
 
 /**
  * Performs structured parameter-based search with reference location handling.
  *
- * Executes advanced search queries using structured parameters, with automatic
- * reference location resolution when coordinates are not provided. Returns
- * multiple results for comprehensive location discovery.
+ * Executes advanced search queries with support for POI categories, address lookup, and
+ * city searches. Automatically resolves reference locations from text to coordinates when
+ * needed. For POI searches, coordinates become mandatory after resolution to ensure
+ * accurate proximity-based results.
  *
- * @param searchParameters - Structured search parameters with query details
- * @returns {Promise<WaypointResponse[] | ErrorResponse>} Promise resolving to array of search results or error response
+ * @param {SearchParameters} searchParameters - Structured search parameters including text query, target type, POI categories, and reference location
+ * @returns {Promise<WaypointResponse[] | ErrorResponse>} Promise resolving to array of matching waypoints (up to limit) or error response
+ * ```
  */
 export async function getSearchContent(
   searchParameters: SearchParameters
 ): Promise<WaypointResponse[] | ErrorResponse> {
-  // Resolve reference location coordinates if not provided
-  if (
-    !searchParameters.reference_location.coordinates &&
-    searchParameters.reference_location.location_text &&
-    !searchParameters.is_country_reference
-  ) {
-    const refLocation = await getFreeSearch(searchParameters.reference_location.location_text);
-    if (!isErrorResponse(refLocation) && refLocation.coordinates) {
-      searchParameters.reference_location.coordinates = {
-        longitude: refLocation.coordinates.longitude,
-        latitude: refLocation.coordinates.latitude,
-      };
+  if (searchParameters.target !== TargetType.Enum.cities) {
+    const inputRefLocation = searchParameters.reference_location;
+
+    if (!inputRefLocation.coordinates && inputRefLocation.location_text) {
+      const refLocation: WaypointResponse | ErrorResponse = await searchCityByName(inputRefLocation.location_text);
+      if (!isErrorResponse(refLocation) && refLocation.coordinates) {
+        searchParameters.reference_location.coordinates = {
+          longitude: refLocation.coordinates[0],
+          latitude: refLocation.coordinates[1],
+        };
+      }
+    }
+
+    if (searchParameters.target === TargetType.Enum.pois) {
+      searchParameters.reference_location.location_text = undefined;
+
+      if (!searchParameters.reference_location.coordinates) {
+        return createErrorResponse('Coordinates or location text is required for POI searches.', 400);
+      }
     }
   }
 
-  const payload = convertParamsToJson(searchParameters);
-  const searchResponseData = await fetchApiResponse(ML_SEARCH_URL, payload);
+  // Perform the search with structured parameters
+  const payload = buildSearchPayload(searchParameters);
+  const searchResponseData = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
   if (isErrorResponse(searchResponseData)) {
     return searchResponseData;
   }
 
-  const searchResults = searchResponseData.results ?? [];
-  if (searchResults.length === 0) {
-    return { error: `No results found for: ${searchParameters.text}` } as ErrorResponse;
+  const waypointsResults: WaypointResponse[] = searchResponseData.results ?? [];
+  if (waypointsResults.length === 0) {
+    return createErrorResponse(`No results found for '${searchParameters.text}' location.`, 404);
   }
 
-  return searchResults.map(transformSearchResponse);
+  return waypointsResults;
 }
 
 /**
  * Retrieves the first search result with reference location caching.
  *
- * Optimized search function that returns only the top result while maintaining
- * a cache of reference location coordinates to improve performance for repeated
- * queries in the same area. Ideal for single result requirements.
+ * Performance-optimized search function that returns only the top-ranked result.
+ * Maintains an in-memory cache of reference location coordinates to avoid redundant
+ * geocoding API calls for repeated queries in the same geographic area.
  *
- * @param searchParameters - Structured search parameters with query details
- * @param locationCoordinateCache - Cache map for storing resolved reference coordinates
- * @returns {Promise<WaypointResponse | ErrorResponse>} Promise resolving to the top search result or error response
+ * @param {SearchParameters} searchParameters - Structured search parameters including text query and reference location
+ * @param {Record<string, Coordinates>} locationCoordinateCache - Cache map storing resolved reference location coordinates by location text
+ * @returns {Promise<WaypointResponse | ErrorResponse>} Promise resolving to the highest-ranked waypoint or error response
  */
 export async function getFirstSearchResult(
   searchParameters: SearchParameters,
-  locationCoordinateCache: Record<string, [number, number]>
+  locationCoordinateCache: Record<string, Coordinates>
 ): Promise<WaypointResponse | ErrorResponse> {
-  // Use cached reference location or resolve new coordinates
-  if (!searchParameters.reference_location.coordinates && searchParameters.reference_location.location_text) {
-    if (searchParameters.reference_location.location_text in locationCoordinateCache) {
-      searchParameters.reference_location.coordinates = {
-        longitude: locationCoordinateCache[searchParameters.reference_location.location_text][0],
-        latitude: locationCoordinateCache[searchParameters.reference_location.location_text][1],
-      };
-    } else {
-      const refLocation = await getFreeSearch(searchParameters.reference_location.location_text);
+  if (searchParameters.target !== TargetType.Enum.cities) {
+    const inputRefLocation = searchParameters.reference_location;
 
-      if (!isErrorResponse(refLocation) && refLocation.coordinates) {
+    if (!inputRefLocation.coordinates && inputRefLocation.location_text) {
+      if (inputRefLocation.location_text in locationCoordinateCache) {
+        const cachedCoordinates = locationCoordinateCache[inputRefLocation.location_text];
         searchParameters.reference_location.coordinates = {
-          longitude: refLocation.coordinates.longitude,
-          latitude: refLocation.coordinates.latitude,
+          longitude: cachedCoordinates[0],
+          latitude: cachedCoordinates[1],
         };
-        locationCoordinateCache[searchParameters.reference_location.location_text] = [
-          refLocation.coordinates.longitude,
-          refLocation.coordinates.latitude,
-        ];
+      } else {
+        const refLocation: WaypointResponse | ErrorResponse = await searchCityByName(inputRefLocation.location_text);
+        if (!isErrorResponse(refLocation) && refLocation.coordinates) {
+          searchParameters.reference_location.coordinates = {
+            longitude: refLocation.coordinates[0],
+            latitude: refLocation.coordinates[1],
+          };
+          locationCoordinateCache[inputRefLocation.location_text] = refLocation.coordinates;
+        }
       }
+    }
+
+    if (searchParameters.target === TargetType.Enum.pois) {
+      searchParameters.reference_location.location_text = undefined;
     }
   }
 
-  const payload = convertParamsToJson(searchParameters);
-  const searchResponseData = await fetchApiResponse(ML_SEARCH_URL, payload);
+  const payload = buildSearchPayload(searchParameters);
+  const searchResponseData = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
   if (isErrorResponse(searchResponseData)) {
     return searchResponseData;
   }
 
-  const results = Array.isArray(searchResponseData.results) ? searchResponseData.results : [];
-  if (results.length === 0) {
-    return { error: `No results found for: ${searchParameters.text}` } as ErrorResponse;
+  const searchResults: WaypointResponse[] = searchResponseData.results ?? [];
+  if (searchResults.length === 0) {
+    return createErrorResponse(`No results found for '${searchParameters.text}' location.`, 404);
   }
 
-  if (searchParameters.target && searchParameters.target.length > 0) {
-    return transformSearchResponse(results[0]) as WaypointResponse;
+  if (searchParameters.target != TargetType.Enum.cities) {
+    return searchResults[0];
   }
 
-  const cityResult = results.find((result) => result.description === 'Cities/District/Community');
+  const cityResult = searchResults.find((result) => result.description === 'Cities/District/Community');
+  return cityResult || searchResults[0];
+}
 
-  return transformSearchResponse(cityResult || results[0]) as WaypointResponse;
+/**
+ * Resolves waypoint location to geographic coordinates.
+ *
+ * Converts waypoint location parameters to coordinate pairs, handling both direct
+ * coordinate input and location name/address resolution. When location text is provided,
+ * performs search to find the first matching result and extracts its coordinates.
+ * Essential for normalizing location inputs across routing, isochrone, and round-trip operations.
+ *
+ * @param {WaypointLocationParameters} waypointParameters - Waypoint location parameters with coordinates or location text
+ * @returns {Promise<Coordinates | ErrorResponse>} Promise resolving to [longitude, latitude] coordinates or error response
+ */
+export async function getCoordinateLocation(
+  waypointParameters: WaypointLocationParameters
+): Promise<Coordinates | ErrorResponse> {
+  if (waypointParameters.coordinates) {
+    return [waypointParameters.coordinates.longitude, waypointParameters.coordinates.latitude];
+  }
+
+  if (waypointParameters.location?.text) {
+    const searchResponse: WaypointResponse[] | ErrorResponse = await getSearchContent(waypointParameters.location);
+    if (isErrorResponse(searchResponse)) {
+      return wrapError('Unable to resolve location', searchResponse);
+    }
+
+    return searchResponse[0].coordinates;
+  }
+
+  return createErrorResponse(
+    'Location must specify either coordinates [longitude, latitude] or location text with reference area.',
+    400
+  );
 }

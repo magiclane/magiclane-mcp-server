@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -16,10 +16,13 @@ import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 
 import { logger } from './utils/logger.js';
 import { VERSION, NAME } from './version.js';
-import { RouteRenderTool } from './tools/RouteRenderTool.js';
-import { RoutePlannerTool } from './tools/RoutePlannerTool.js';
-import { IsochroneTool } from './tools/IsochroneTool.js';
-import { LocationSearchTool } from './tools/LocationSearchTool.js';
+import { IsochroneTool } from './tools/isochrone-tool.js';
+import { LocationSearchTool } from './tools/location-search-tool.js';
+import { MapRenderTool } from './tools/map-render-tool.js';
+import { ReverseGeocodeTool } from './tools/reverse-geocode-tool.js';
+import { RoundTripTool } from './tools/round-trip-tool.js';
+import { RoutePlannerTool } from './tools/route-planner-tool.js';
+import { GeofenceTool } from './tools/geofence-tool.js';
 
 // Constants
 const HTTP_TIMEOUT_SECONDS = parseInt(process.env.HTTP_TIMEOUT_SECONDS || '30', 10);
@@ -87,7 +90,15 @@ interface ServerConfig {
 export class MapHTTPServer {
   private app = express();
   private httpServer: ReturnType<typeof this.app.listen> | null = null;
-  private tools = [new RouteRenderTool(), new RoutePlannerTool(), new IsochroneTool(), new LocationSearchTool()];
+  private tools = [
+    new MapRenderTool(),
+    new RoutePlannerTool(),
+    new RoundTripTool(),
+    new IsochroneTool(),
+    new LocationSearchTool(),
+    new ReverseGeocodeTool(),
+    new GeofenceTool(),
+  ];
 
   private config: ServerConfig;
 
@@ -126,7 +137,7 @@ export class MapHTTPServer {
     );
 
     for (const tool of this.tools) {
-      tool.register(server);
+      tool.installTo(server);
     }
 
     return server;

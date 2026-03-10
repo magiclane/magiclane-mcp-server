@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -22,7 +22,7 @@ describe('Routing Parameters Schema', () => {
       details: 'full',
       number_of_routes: 3,
       terrain: false,
-      fitness: 0.7,
+      fitness_factor: 0.7,
       accurate_approach: true,
       emergency: false,
       departure_time: 1634567890,
@@ -35,7 +35,7 @@ describe('Routing Parameters Schema', () => {
     if (result.success) {
       expect(result.data.transport).toBe('car');
       expect(result.data.avoid).toHaveLength(2);
-      expect(result.data.fitness).toBe(0.7);
+      expect(result.data.fitness_factor).toBe(0.7);
     }
   });
 
@@ -57,7 +57,7 @@ describe('Routing Parameters Schema', () => {
       expect(result.data.type).toBe('fastest');
       expect(result.data.locale).toBe('en');
       expect(result.data.number_of_routes).toBe(1);
-      expect(result.data.fitness).toBe(0.5);
+      expect(result.data.fitness_factor).toBe(0.5);
     }
   });
 
@@ -100,7 +100,7 @@ describe('Routing Parameters Schema', () => {
       destination: {
         coordinates: { longitude: 2.2945, latitude: 48.8584 },
       },
-      fitness: 0.8,
+      fitness_factor: 0.8,
       terrain: true,
       avoid: ['highway'],
       details: 'path',
@@ -112,8 +112,7 @@ describe('Routing Parameters Schema', () => {
     if (result.success) {
       expect(result.data.transport).toBe('bike');
       expect(result.data.type).toBe('scenic');
-      expect(result.data.terrain).toBe(true);
-      expect(result.data.fitness).toBe(0.8);
+      expect(result.data.fitness_factor).toBe(0.8);
     }
   });
 
@@ -128,29 +127,34 @@ describe('Routing Parameters Schema', () => {
       },
       intermediate_waypoints: [
         {
-          location: {
-            type: 'free_text',
-            text: 'Gas Station',
-            reference_location: { location_text: 'Highway A1' },
-            locale: 'en',
-            max_results: 1,
-            estimate_hno: true,
+          waypoint: {
+            location: {
+              text: 'Gas Station',
+              target: 'pois',
+              reference_location: { location_text: 'Highway A1' },
+              poi_categories: ['gas_stations'],
+              locale: 'en',
+              limit: 1,
+            },
           },
           location_preference: 'midpoint of the route',
           max_deviation: 300,
+          is_mandatory: true,
         },
         {
-          location: {
-            type: 'free_text',
-            text: 'Restaurant',
-            reference_location: { location_text: 'Paris, France' },
-            locale: 'en',
-            max_results: 1,
-            estimate_hno: true,
-            poi_categories: ['food&drink'],
+          waypoint: {
+            location: {
+              text: 'Restaurant',
+              target: 'pois',
+              reference_location: { location_text: 'Paris, France' },
+              poi_categories: ['food&drink'],
+              locale: 'en',
+              limit: 1,
+            },
           },
           location_preference: 'no matter',
           max_deviation: 500,
+          is_mandatory: true,
         },
       ],
     };
@@ -161,7 +165,8 @@ describe('Routing Parameters Schema', () => {
     if (result.success) {
       expect(result.data.intermediate_waypoints).toHaveLength(2);
       expect(result.data.intermediate_waypoints[0].max_deviation).toBe(300);
-      expect(result.data.intermediate_waypoints[1].location.poi_categories).toHaveLength(1);
+      expect(result.data.intermediate_waypoints[1].waypoint.location).toBeDefined();
+      expect(result.data.intermediate_waypoints[1].waypoint.location?.poi_categories).toHaveLength(1);
     }
   });
 });

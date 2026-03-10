@@ -1,12 +1,19 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
-import { getSearchContent, getFirstSearchResult } from '../../src/services/search.js';
+import {
+  getSearchContent,
+  getFirstSearchResult,
+  getCoordinateLocation,
+  searchCityByName,
+} from '../../src/services/search.js';
 import type { SearchParameters } from '../../src/schemas/search-parameters.js';
 import * as requests from '../../src/utils/requests.js';
+import type { Coordinates, WaypointLocationParameters } from '../../src/schemas/waypoints-parameters.js';
+import type { ErrorResponse } from '../../src/types/index.js';
 
 // Mock the requests module
 const originalFetchApiResponse = requests.fetchApiResponse;
@@ -22,10 +29,82 @@ vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, pa
 describe('Search Service', () => {
   beforeEach(() => {
     mockApiResponse = null;
+    // Restore the original mock implementation
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      if (mockApiResponse) {
+        return mockApiResponse;
+      }
+      return originalFetchApiResponse(url, payload);
+    });
   });
 
   afterAll(() => {
     vi.restoreAllMocks();
+  });
+
+  it('should prefer city result in getFirstSearchResult for cities target', async () => {
+    mockApiResponse = {
+      results: [
+        {
+          name: 'Paris District',
+          coordinates: [2.35, 48.85],
+          description: 'Some other type',
+        },
+        {
+          name: 'Paris',
+          coordinates: [2.3522, 48.8566],
+          description: 'Cities/District/Community',
+        },
+      ],
+    };
+
+    const searchParams: SearchParameters = {
+      text: 'Paris',
+      reference_location: { location_text: 'France' },
+      target: 'cities',
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getFirstSearchResult(searchParams, {});
+
+    expect(result).not.toHaveProperty('error');
+    if (!('error' in result)) {
+      expect(result.name).toBe('Paris');
+      expect(result.description).toBe('Cities/District/Community');
+    }
+  });
+  it('should prefer first result in getFirstSearchResult for cities target', async () => {
+    mockApiResponse = {
+      results: [
+        {
+          name: 'Paris District',
+          coordinates: [2.35, 48.85],
+          description: 'Some type',
+        },
+        {
+          name: 'Paris',
+          coordinates: [2.3522, 48.8566],
+          description: 'Some other type',
+        },
+      ],
+    };
+
+    const searchParams: SearchParameters = {
+      text: 'Paris',
+      reference_location: { location_text: 'France' },
+      target: 'cities',
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getFirstSearchResult(searchParams, {});
+
+    expect(result).not.toHaveProperty('error');
+    if (!('error' in result)) {
+      expect(result.name).toBe('Paris District');
+      expect(result.description).toBe('Some type');
+    }
   });
 
   it('should perform basic location search', async () => {
@@ -50,13 +129,11 @@ describe('Search Service', () => {
     mockApiResponse = mockSearchResponse;
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
-      text: 'Paris',
+      text: 'Paris, France',
       reference_location: { location_text: 'France' },
-      is_country_reference: true,
+      target: 'cities',
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getSearchContent(searchParams);
@@ -71,8 +148,12 @@ describe('Search Service', () => {
     const firstResult = result[0];
     expect(firstResult.name).toBe('Paris');
     expect(firstResult.coordinates).toBeDefined();
-    expect(firstResult.coordinates).toHaveProperty('longitude');
-    expect(firstResult.coordinates).toHaveProperty('latitude');
+    expect(firstResult.coordinates).toBeInstanceOf(Array);
+    expect(firstResult.coordinates).toHaveLength(2);
+    expect(firstResult.coordinates[0]).toBe(2.3522);
+    expect(firstResult.coordinates[1]).toBe(48.8566);
+    expect(firstResult.description).toBe('Cities/District/Community');
+    expect(firstResult.address).toBeDefined();
   });
 
   it('should search for POIs', async () => {
@@ -98,16 +179,14 @@ describe('Search Service', () => {
     mockApiResponse = mockPOIResponse;
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
       text: 'restaurant',
       reference_location: {
         location_text: 'Paris, France',
       },
-      is_country_reference: false,
+      target: 'pois',
       poi_categories: ['food&drink'],
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getSearchContent(searchParams);
@@ -147,15 +226,13 @@ describe('Search Service', () => {
     mockApiResponse = mockMultipleResults;
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
       text: 'Paris',
       reference_location: {
         location_text: 'France',
       },
-      is_country_reference: true,
+      target: 'cities',
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getFirstSearchResult(searchParams, {});
@@ -166,54 +243,50 @@ describe('Search Service', () => {
     }
     expect(result.name).toBe('Paris, France');
     expect(result.coordinates).toBeDefined();
-    expect(result.coordinates).toHaveProperty('longitude');
-    expect(result.coordinates).toHaveProperty('latitude');
+    expect(result.coordinates).toBeInstanceOf(Array);
+    expect(result.coordinates).toHaveLength(2);
+    expect(result.coordinates[0]).toBe(2.3522);
+    expect(result.coordinates[1]).toBe(48.8566);
   });
 
   it('should handle empty search results', async () => {
     mockApiResponse = { results: [] };
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
       text: 'NonexistentLocation12345',
       reference_location: {
         location_text: 'Nowhere',
       },
-      is_country_reference: false,
+      target: 'cities',
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getSearchContent(searchParams);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toContain('No results found');
-    }
+    expect((result as any).error).toContain('No results found');
   });
 
   it('should handle API errors', async () => {
     mockApiResponse = {
       error: 'Search service temporarily unavailable',
+      status_code: 500,
     };
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
       text: 'Paris',
       reference_location: { location_text: 'France' },
-      is_country_reference: true,
+      target: 'cities',
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getSearchContent(searchParams);
 
     expect(result).toHaveProperty('error');
-    if ('error' in result) {
-      expect(result.error).toBe('Search service temporarily unavailable');
-    }
+    expect((result as any).error).toBe('Search service temporarily unavailable');
+    expect((result as any).status_code).toBe(500);
   });
 
   it('should search with reference coordinates', async () => {
@@ -222,7 +295,7 @@ describe('Search Service', () => {
         {
           id: 'coord_001',
           name: 'Specific Location',
-          coordinates: [2.3522, 48.8566],
+          coordinates: '2.3522, 48.8566',
           description: 'Precise coordinate result',
           address: {
             street_name: 'Avenue des Champs-Élysées',
@@ -236,16 +309,14 @@ describe('Search Service', () => {
     mockApiResponse = mockCoordinateResponse;
 
     const searchParams: SearchParameters = {
-      type: 'free_text',
       text: 'landmark',
       reference_location: {
         coordinates: { longitude: 2.3522, latitude: 48.8566 },
         location_text: 'Paris, France',
       },
-      is_country_reference: false,
+      target: 'pois',
       locale: 'en',
-      max_results: 5,
-      estimate_hno: true,
+      limit: 5,
     };
 
     const result = await getSearchContent(searchParams);
@@ -261,5 +332,191 @@ describe('Search Service', () => {
     if (location.address) {
       expect(location.address.street_name).toBeDefined();
     }
+  });
+
+  it('should handle search city by name with empty results', async () => {
+    mockApiResponse = { results: [] };
+
+    const searchParams: SearchParameters = {
+      text: 'UnknownCity',
+      reference_location: { location_text: 'UnknownCountry' },
+      target: 'cities',
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getSearchContent(searchParams);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('No results found');
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle POI search with missing coordinates', async () => {
+    let callCount = 0;
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      callCount++;
+      if (callCount === 1) {
+        // First call for reference location returns no coordinates
+        return { results: [] };
+      }
+      return mockApiResponse || originalFetchApiResponse(url, payload);
+    });
+
+    const searchParams: SearchParameters = {
+      text: 'restaurant',
+      reference_location: {
+        location_text: 'InvalidLocation',
+      },
+      target: 'pois',
+      poi_categories: ['food&drink'],
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getSearchContent(searchParams);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Coordinates or location text is required for POI searches');
+    expect((result as any).status_code).toBe(400);
+  });
+
+  it('should cache reference location coordinates in getFirstSearchResult', async () => {
+    let callCount = 0;
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      callCount++;
+      if (callCount === 1) {
+        // First call for reference location
+        return {
+          results: [
+            {
+              name: 'Paris',
+              coordinates: [2.3522, 48.8566],
+              description: 'Cities/District/Community',
+            },
+          ],
+        };
+      }
+      // Second call for actual search
+      return {
+        results: [
+          {
+            name: 'Le Restaurant',
+            coordinates: [2.35, 48.85],
+            description: 'Restaurant',
+          },
+        ],
+      };
+    });
+
+    const cache: Record<string, Coordinates> = {};
+    const searchParams: SearchParameters = {
+      text: 'restaurant',
+      reference_location: {
+        location_text: 'Paris',
+      },
+      target: 'pois',
+      poi_categories: ['food&drink'],
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getFirstSearchResult(searchParams, cache);
+
+    expect(result).not.toHaveProperty('error');
+    expect((cache['Paris'] as Coordinates)[0]).toEqual(2.3522);
+    expect((cache['Paris'] as Coordinates)[1]).toEqual(48.8566);
+  });
+
+  it('should handle getCoordinateLocation with direct coordinates', async () => {
+    const waypointParams = {
+      coordinates: {
+        longitude: 2.3522,
+        latitude: 48.8566,
+      },
+    };
+
+    const result: Coordinates | ErrorResponse = await getCoordinateLocation(waypointParams);
+
+    expect(result).not.toHaveProperty('error');
+    expect(result).toBeInstanceOf(Array);
+    expect(result).toHaveLength(2);
+    expect((result as Coordinates)[0]).toBe(2.3522);
+    expect((result as Coordinates)[1]).toBe(48.8566);
+  });
+
+  it('should handle getCoordinateLocation with missing location parameters', async () => {
+    const waypointParams = {};
+
+    const result: Coordinates | ErrorResponse = await getCoordinateLocation(waypointParams);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Location must specify either coordinates');
+    expect((result as any).status_code).toBe(400);
+  });
+
+  it('should handle getCoordinateLocation with empty search results', async () => {
+    mockApiResponse = { results: [] };
+
+    const waypointParams: WaypointLocationParameters = {
+      location: {
+        text: 'NonexistentPlace12345',
+        target: 'cities' as const,
+        reference_location: { location_text: 'UnknownRegion' },
+        locale: 'en',
+        limit: 5,
+      },
+    };
+
+    const result: Coordinates | ErrorResponse = await getCoordinateLocation(waypointParams);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to resolve location');
+    expect((result as any).error).toContain('NonexistentPlace12345');
+    expect((result as any).error).toContain('No results found for');
+    expect((result as any).status_code).toBe(404);
+  });
+
+  describe('searchCityByName', () => {
+    it('should perform free search and return first result', async () => {
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Tokyo',
+            coordinates: [139.6917, 35.6895],
+            description: 'Capital of Japan',
+          },
+        ],
+      };
+
+      const result = await searchCityByName('Tokyo');
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.name).toBe('Tokyo');
+        expect(result.coordinates[0]).toBe(139.6917);
+        expect(result.coordinates[1]).toBe(35.6895);
+      }
+    });
+
+    it('should handle empty results for search city by name', async () => {
+      mockApiResponse = { results: [] };
+
+      const result = await searchCityByName('NonexistentCity999');
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain("No results found for 'NonexistentCity999' location");
+      expect((result as any).status_code).toBe(404);
+    });
+
+    it('should handle response without results field in search city by name', async () => {
+      mockApiResponse = {}; // Missing results field
+
+      const result = await searchCityByName('TestCity');
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain("No results found for 'TestCity' location");
+      expect((result as any).status_code).toBe(404);
+    });
   });
 });

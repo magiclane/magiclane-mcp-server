@@ -40,9 +40,12 @@
     "Triomphe",
     "Paix",
     "Élysées",
+    "cooldown",
     "retryable",
     "timedistance",
     "slobody",
+    "geofence",
+    "geofences",
     "geospatially",
     "lons",
     "Fswj",
@@ -52,7 +55,18 @@
     "yourdomain",
     "gelato",
     "Gare",
-    "Nord"
+    "Nord",
+    "Rijksmuseum",
+    "pedelec",
+    "spedelec",
+    "highres",
+    "lowres",
+    "toolslist",
+    "parseable",
+    "Fori",
+    "Imperiali",
+    "Dieu",
+    "hillskip"
   ],
   "ignorePaths": ["node_modules", "dist", "coverage", "package-lock.json", "*.lock"]
 }

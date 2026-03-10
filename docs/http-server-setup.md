@@ -272,7 +272,7 @@ curl -X POST http://localhost:3000/mcp \
   }'
 ```
 
-### Route Rendering
+### Round Trip Route
 
 ```bash
 curl -X POST http://localhost:3000/mcp \
@@ -284,21 +284,120 @@ curl -X POST http://localhost:3000/mcp \
     "id": 1,
     "method": "tools/call",
     "params": {
-      "name": "magiclane-route_render",
+      "name": "magiclane-round_trip",
       "arguments": {
-        "origin": {
+        "departure": {
           "location": {
-            "text": "10 Downing Street",
-            "reference_location": { "location_text": "London, UK" }
+            "text": "Central Park",
+            "target": "pois",
+            "reference_location": { "location_text": "New York, USA" },
+            "poi_categories": ["geographic_area"]
           }
         },
-        "destination": {
-          "location": {
-            "text": "Buckingham Palace",
-            "reference_location": { "location_text": "London, UK" }
-          }
+        "range": 3600,
+        "transport": "bike",
+        "type": "fastest"
+      }
+    }
+  }'
+```
+
+### Reverse Geocoding
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "magiclane-api-key: your_api_key" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "magiclane-reverse_geocode",
+      "arguments": {
+        "point": {
+          "longitude": -0.1276,
+          "latitude": 51.5074
         },
-        "transport": "pedestrian"
+        "locale": "en"
+      }
+    }
+  }'
+```
+
+### Geofence Management
+
+```bash
+# Create a geofence
+curl -X POST http://localhost:3000/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "magiclane-api-key: your_api_key" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "magiclane-geofence_manager",
+      "arguments": {
+        "operation": "create",
+        "parameters": {
+          "geofences": [{
+            "name": "Downtown Zone",
+            "geojson_type": "circle",
+            "geojson_area": {
+              "circle": {
+                "center": {
+                  "coordinates": {
+                    "longitude": -0.1276,
+                    "latitude": 51.5074
+                  }
+                },
+                "radius": 1000
+              }
+            },
+            "keywords": ["city-center", "restricted"]
+          }]
+        }
+      }
+    }
+  }'
+```
+
+### Static Map Rendering
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "magiclane-api-key: your_api_key" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "magiclane-static_map_render",
+      "arguments": {
+        "render_type": "routing",
+        "output_format": "image/png",
+        "parameters": {
+          "origin": {
+            "location": {
+              "text": "10 Downing Street",
+              "target": "addresses",
+              "reference_location": { "location_text": "London, UK" }
+            }
+          },
+          "destination": {
+            "location": {
+              "text": "Buckingham Palace",
+              "target": "addresses",
+              "reference_location": { "location_text": "London, UK" }
+            }
+          },
+          "transport": "pedestrian"
+        }
       }
     }
   }'
@@ -446,12 +545,15 @@ console.log(route);
 
 ## Available Tools
 
-| Tool                             | Description                                   | Key Parameters                                         |
-| -------------------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| `magiclane-location_search`      | Search for locations, addresses, and POIs     | `text`, `reference_location`                           |
-| `magiclane-route_planner`        | Plan routes with multiple transport modes     | `origin.location`, `destination.location`, `transport` |
-| `magiclane-route_render`         | Generate visual map images of routes          | `origin.location`, `destination.location`, `transport` |
-| `magiclane-isochrone_calculator` | Calculate reachable areas by time or distance | `departure.text`, `ranges`, `transport`                |
+|               Tool               |                    Description                     |                          Key Parameters                           |
+| :------------------------------: | :------------------------------------------------: | :---------------------------------------------------------------: |
+|   `magiclane-location_search`    |     Search for locations, addresses, and POIs      |              `text`, `target`, `reference_location`               |
+|    `magiclane-route_planner`     |     Plan routes with multiple transport modes      |      `origin.location`, `destination.location`, `transport`       |
+|  `magiclane-static_map_render`   |   Generate visual map images of routes and areas   |           `render_type`, `parameters`, `output_format`            |
+|      `magiclane-round_trip`      | Create circular routes starting/ending at one spot |        `departure.location`, `range`, `transport`, `type`         |
+| `magiclane-isochrone_calculator` |   Calculate reachable areas by time or distance    |            `departure.location`, `ranges`, `transport`            |
+|   `magiclane-reverse_geocode`    |          Convert coordinates to addresses          |                   `point` (longitude/latitude)                    |
+|   `magiclane-geofence_manager`   |    Manage geofences for location-based services    | `operation` (create/read/update/delete/check_point), `parameters` |
 
 For detailed tool parameters, see the [main README](../README.md#available-tools).
 
@@ -494,13 +596,16 @@ kill <PID>
 
 **"Tool not found"**
 
-- Use correct tool names: `magiclane-location_search`, `magiclane-route_planner`, `magiclane-route_render`, `magiclane-isochrone_calculator`
+- Use correct tool names: `magiclane-location_search`, `magiclane-route_planner`, `magiclane-static_map_render`, `magiclane-round_trip`, `magiclane-isochrone_calculator`, `magiclane-reverse_geocode`, `magiclane-geofence_manager`
 
 **"Invalid arguments" / validation errors**
 
 - Use `transport` not `transport_mode`
-- `location_search` and `isochrone`: use `{ "text": "...", "reference_location": {...} }` directly
-- `route_planner` and `route_render`: wrap in `location` object: `{ "location": { "text": "...", "reference_location": {...} } }` or use `{ "coordinates": {...} }`
+- `location_search`: use `{ "text": "...", "target": "...", "reference_location": {...} }` directly
+- `route_planner`, `round_trip`, and `isochrone_calculator`: wrap in `location` object for location searches: `{ "location": { "text": "...", "target": "...", "reference_location": {...} } }` or use `{ "coordinates": {...} }` for direct coordinates
+- `static_map_render`: provide `render_type`, `output_format`, and `parameters` object matching the render type
+- `reverse_geocode`: use `{ "point": { "longitude": ..., "latitude": ... } }`
+- `geofence_manager`: specify `operation` and corresponding `parameters` for that operation type
 
 ### CORS Errors (Browser)
 

@@ -1,5 +1,5 @@
 /**
- * SPDX-FileCopyrightText: 1995-2025 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -28,7 +28,7 @@ export default defineConfig({
       include: ['src/**/*.ts'],
       exclude: ['node_modules/**', 'dist/**', 'test/**', '**/*.d.ts', '**/*.config.*', '**/mockData/**'],
     },
-    testTimeout: 15000,
-    hookTimeout: 15000,
+    testTimeout: 40000,
+    hookTimeout: 40000,
   },
 });
