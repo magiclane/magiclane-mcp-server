@@ -21,7 +21,6 @@ interface IsochronePayload {
   avoid: string[];
   geometry: string;
   locale: string;
-  debug: boolean;
 }
 
 /**
@@ -45,7 +44,6 @@ function buildIsochronePayload(parameters: IsochroneParameters, waypoints: Coord
     avoid: parameters.avoid,
     geometry: 'lineString',
     locale: parameters.locale,
-    debug: true,
   };
 }
 

@@ -27,7 +27,6 @@ interface ReverseGeocodeApiPayload {
     radius?: number;
   };
   limit?: number;
-  debug: boolean;
 }
 
 /**
@@ -70,7 +69,6 @@ function buildReverseGeocodePayload(parameters: ReverseGeocodeParameters): Rever
         }
       : undefined,
     limit: parameters.limit,
-    debug: true,
   };
 }
 

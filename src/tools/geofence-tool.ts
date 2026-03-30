@@ -53,6 +53,9 @@ Supports operations:
 
   readonly annotations = {
     title: 'Geofence Manager',
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: true,
   };
 
   constructor() {

@@ -17,16 +17,14 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
   readonly name = 'location_search';
 
   readonly description =
-    'Search for locations, places, and points of interest by NAME or ADDRESS to get their coordinates. ' +
-    'Use this tool when the user: ' +
-    '1) Provides a PLACE NAME and wants to find its COORDINATES, ' +
-    '2) Searches for POIs, businesses, or landmarks by name, ' +
-    '4) Needs to find a place by description or category without having coordinates first. ' +
-    'Direction: NAME/ADDRESS → COORDINATES. ' +
-    'USE ONLY FOR SEARCH. Do NOT use for route or round trips planning, isochrone calculations, geofence, or when coordinates are already provided and address is needed (use reverse_geocode instead).';
+    'Search for locations, places, and points of interest by name or address to retrieve their geographic coordinates. ' +
+    'Supports geocoding of place names, POIs, businesses, landmarks, and addresses with optional category filtering. ' +
+    'Returns coordinates, formatted addresses, and metadata for matching locations.';
 
   readonly annotations = {
     title: 'Location Search',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {

@@ -71,4 +71,15 @@ export default [
       'unused-imports/no-unused-vars': 'off',
     },
   },
+
+  {
+    files: ['scripts/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
 ];

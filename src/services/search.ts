@@ -25,7 +25,6 @@ interface SearchPayload {
   locale: string;
   exact: boolean;
   limit: number;
-  debug: boolean;
   fuzzy: boolean;
 }
 
@@ -82,7 +81,6 @@ function buildSearchPayload(parameters: SearchParameters): SearchPayload {
     locale: parameters.locale,
     exact: false,
     limit: parameters.limit,
-    debug: true,
     fuzzy: true,
   };
 }

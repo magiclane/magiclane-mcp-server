@@ -17,14 +17,14 @@ export class RoundTripTool extends BaseTool<typeof RoundTripParametersSchema> {
   readonly name = 'round_trip';
 
   readonly description =
-    'Generate a circular round-trip route that starts and ends at the same location within a specified time or distance range. ' +
-    'IMPORTANT: This tool creates a loop route, NOT a one-way route. Use route_planner for point-to-point routes. ' +
-    'You must specify EITHER starting_coordinate [longitude, latitude] OR starting_location (location name/address). ' +
-    "The 'range' parameter defines how far the route extends (in seconds for time-based or meters for distance-based). " +
-    'Best for: scenic bike rides, jogging routes, delivery loops, exploration routes."';
+    'Generate a circular round-trip route that starts and ends at the same location. ' +
+    'Accepts a starting point as coordinates or place name, with a range parameter for time-based (seconds) or distance-based (meters) loop extent. ' +
+    'Returns route geometry, distance, and duration for the circular route.';
 
   readonly annotations = {
     title: 'Round Trip',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {

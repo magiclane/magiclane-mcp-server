@@ -23,6 +23,8 @@ export class IsochroneTool extends BaseTool<typeof IsochroneParametersSchema> {
 
   readonly annotations = {
     title: 'Isochrone Calculator',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {

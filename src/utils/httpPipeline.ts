@@ -7,6 +7,7 @@ import type { AxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import axios from 'axios';
 import { logger } from './logger.js';
 import { config } from '../config/env.js';
+import { VERSION, NAME } from '../version.js';
 import { HTTP_CONFIG } from '../config/constants.js';
 
 /**
@@ -84,7 +85,7 @@ export class AuthPolicy implements HttpPolicy {
     context.config.headers = {
       ...context.config.headers,
       Authorization: this.apiKey,
-      'User-Agent': 'magiclane-mcp/1.1.0',
+      'User-Agent': `${NAME}/${VERSION}`,
     };
 
     return context.config;

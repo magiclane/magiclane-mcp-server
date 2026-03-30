@@ -526,22 +526,26 @@ npm run build
 - **Too many requests (429)**: Rate limit exceeded. Check your usage dashboard.
 - **Bad request (400)**: Invalid parameters. Check your input format.
 
-## Data Usage & Privacy
+## Privacy Policy
 
-Magic Lane is committed to protecting your privacy and handling your data responsibly.
+Magic Lane is committed to protecting your privacy and handling your data responsibly. For complete privacy information, see our full privacy policy: [https://www.magiclane.com/web/terms-and-conditions#privacy](https://www.magiclane.com/web/terms-and-conditions#privacy)
 
-### Privacy Principles
+### Data Collection
 
-- **No Request Logging**: Magic Lane does not store or log the content of your routing requests, location queries, or search parameters
-- **Transient Processing**: All requests are processed in real-time and immediately discarded after response delivery
-- **No User Profiling**: We do not build user profiles, track usage patterns, or correlate requests across sessions
-- **API Key Authentication**: Your API key is used solely for authentication and rate limiting purposes
+- **Query data**: Location search terms, route origins/destinations, and coordinates submitted through the MCP server are transmitted to Magic Lane's API for processing. They are **not stored or logged** by Magic Lane after the response is delivered.
+- **API key**: Your API key is transmitted with every request solely for authentication and rate limiting. It is never shared with third parties.
+- **No user profiling**: Magic Lane does not build user profiles, track usage patterns across sessions, or correlate individual requests.
 
-### Data Transmission
+### How Data Is Used
 
-- All API communications are encrypted using industry-standard TLS/SSL protocols
-- Route calculations and location searches are processed server-side without persistent storage
-- Map rendering is performed dynamically and images are not retained after transmission
+- All requests are processed in real-time to generate the requested geospatial response (route, search result, isochrone, etc.).
+- Processed data is immediately discarded after the response is delivered.
+- Map rendering is performed dynamically; generated images are not retained after transmission.
+
+### Data Storage & Retention
+
+- Magic Lane does not persistently store the content of routing requests, location queries, search parameters, or reverse geocode inputs.
+- No session data or request history is retained on Magic Lane servers.
 
 ### Third-Party Data
 
@@ -553,8 +557,9 @@ For detailed information, review our [Terms of Service](https://www.magiclane.co
 
 ---
 
-### Getting Help
+## Support
 
 - **Documentation**: [developer.magiclane.com/docs](https://developer.magiclane.com/docs)
 - **API Dashboard**: [developer.magiclane.com/api/dashboard](https://developer.magiclane.com/api/dashboard)
-- **Support**: Contact support through the developer portal
+- **GitHub Issues**: [github.com/magiclane/magiclane-mcp-server/issues](https://github.com/magiclane/magiclane-mcp-server/issues)
+- **Developer Portal Support**: Contact support through the developer portal

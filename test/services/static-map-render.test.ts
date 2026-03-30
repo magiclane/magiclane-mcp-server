@@ -44,7 +44,7 @@ describe('Static Map Render Service', () => {
         [13.3777, 52.5162], // Back to Berlin area
       ];
 
-      const result = await getRenderedPath(pathCoordinates, 'image/jpeg');
+      const result = await getRenderedPath(pathCoordinates, 'jpeg');
 
       expect(result).toBeInstanceOf(Uint8Array);
       expect(result).toEqual(mockImageData);

@@ -25,13 +25,14 @@ export class MapRenderTool extends BaseTool<typeof RenderParametersSchema> {
   readonly name = 'static_map_render';
 
   readonly description =
-    'Universal map rendering tool for visualizing routes, isochrones, round-trips, and static maps. ' +
-    'IMPORTANT: Prefer using routing/isochrone/round-trip parameters over simple_map parameters when route ' +
-    'calculation is needed. Use simple_map only for pre-calculated paths (markers), static areas (corners), ' +
-    'or location-centered views (around_location). Always use this tool when rendering and showing calculated routes.';
+    'Render visual map images of routes, isochrones, round-trips, and static locations. ' +
+    'Supports route rendering with automatic calculation, pre-calculated path overlays, area views, ' +
+    'and location-centered maps. Returns a PNG image of the rendered map.';
 
   readonly annotations = {
     title: 'Static Map Render',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {

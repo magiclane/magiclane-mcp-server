@@ -25,7 +25,7 @@ describe('MapRenderTool', () => {
 
   it('should have correct metadata', () => {
     expect(tool.name).toBe('static_map_render');
-    expect(tool.description).toContain('rendering and showing calculated routes');
+    expect(tool.description).toContain('Render visual map images');
     expect(tool.inputSchema).toBeDefined();
     expect(tool.annotations).toBeDefined();
     expect(tool.annotations.title).toBe('Static Map Render');

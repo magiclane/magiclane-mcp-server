@@ -24,7 +24,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should inject authorization header', async () => {
       const policy = new AuthPolicy('custom-key');
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: { headers: {} },
         attempt: 1,
         startTime: Date.now(),
@@ -39,7 +39,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should use config key when no custom key provided', async () => {
       const policy = new AuthPolicy();
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: { headers: {} },
         attempt: 1,
         startTime: Date.now(),
@@ -55,7 +55,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should retry on 503 errors', async () => {
       const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -76,7 +76,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should not retry after max attempts', async () => {
       const policy = new RetryPolicy({ maxRetries: 3 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 3,
         startTime: Date.now(),
@@ -97,7 +97,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should respect Retry-After header', async () => {
       const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -118,7 +118,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should retry on network errors', async () => {
       const policy = new RetryPolicy({ maxRetries: 2 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -136,7 +136,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should not retry on non-retryable status codes', async () => {
       const policy = new RetryPolicy();
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -157,7 +157,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should return false when maxRetries option is zero', async () => {
       const policy = new RetryPolicy({ maxRetries: 0 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -171,7 +171,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should return false when retryDelay option is zero', async () => {
       const policy = new RetryPolicy({ retryDelay: 0 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -185,7 +185,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should return false when backoffMultiplier option is zero', async () => {
       const policy = new RetryPolicy({ backoffMultiplier: 0 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -199,7 +199,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should retry on ECONNABORTED errors', async () => {
       const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -213,7 +213,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should retry on ETIMEDOUT errors', async () => {
       const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -227,7 +227,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should not retry on unknown error codes without response', async () => {
       const policy = new RetryPolicy({ maxRetries: 3, retryDelay: 10 });
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -247,7 +247,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
 
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 3,
         startTime: Date.now(),
@@ -271,7 +271,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
 
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -300,7 +300,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const sleepSpy = vi.spyOn(policy as any, 'sleep').mockResolvedValue(undefined);
 
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 2,
         startTime: Date.now(),
@@ -325,7 +325,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should log requests', async () => {
       const policy = new LoggingPolicy();
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: { method: 'POST' },
         attempt: 1,
         startTime: Date.now(),
@@ -340,7 +340,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should log responses', async () => {
       const policy = new LoggingPolicy();
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -359,7 +359,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
     it('should return false on error to not handle retry', async () => {
       const policy = new LoggingPolicy();
       const context = {
-        url: 'https://api.test.com',
+        url: 'https://api.magiclane.net/test',
         config: {},
         attempt: 1,
         startTime: Date.now(),
@@ -383,7 +383,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const errorSpy = vi.spyOn(logger, 'error');
 
       const context = {
-        url: 'https://api.test.com/route',
+        url: 'https://api.magiclane.net/test/route',
         config: {},
         attempt: 2,
         startTime: Date.now() - 150,
@@ -398,7 +398,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
 
       expect(shouldHandle).toBe(false);
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^\[2\] 502 https:\/\/api\.test\.com\/route \(\d+ms\) - Bad Gateway$/)
+        expect.stringMatching(/^\[2\] 502 https:\/\/api\.magiclane\.net\/test\/route \(\d+ms\) - Bad Gateway$/)
       );
 
       errorSpy.mockRestore();
@@ -410,7 +410,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const errorSpy = vi.spyOn(logger, 'error');
 
       const context = {
-        url: 'https://api.test.com/search',
+        url: 'https://api.magiclane.net/test/search',
         config: {},
         attempt: 1,
         startTime: Date.now() - 50,
@@ -424,7 +424,9 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       await policy.onError!(error, context);
 
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringMatching(/^\[1\] ECONNREFUSED https:\/\/api\.test\.com\/search \(\d+ms\) - Connection refused$/)
+        expect.stringMatching(
+          /^\[1\] ECONNREFUSED https:\/\/api\.magiclane\.net\/test\/search \(\d+ms\) - Connection refused$/
+        )
       );
 
       errorSpy.mockRestore();
@@ -437,10 +439,10 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const mockResponse = { data: { result: 'success' }, status: 200 };
       vi.mocked(axios).mockResolvedValue(mockResponse);
 
-      const result = await pipeline.get('https://api.test.com');
+      const result = await pipeline.get('https://api.magiclane.net/test');
 
       expect(result).toEqual(mockResponse);
-      expect(axios).toHaveBeenCalledWith('https://api.test.com', expect.objectContaining({ method: 'GET' }));
+      expect(axios).toHaveBeenCalledWith('https://api.magiclane.net/test', expect.objectContaining({ method: 'GET' }));
     });
 
     it('should execute POST requests', async () => {
@@ -448,11 +450,11 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const mockResponse = { data: { id: 123 }, status: 201 };
       vi.mocked(axios).mockResolvedValue(mockResponse);
 
-      const result = await pipeline.post('https://api.test.com', { name: 'test' });
+      const result = await pipeline.post('https://api.magiclane.net/test', { name: 'test' });
 
       expect(result).toEqual(mockResponse);
       expect(axios).toHaveBeenCalledWith(
-        'https://api.test.com',
+        'https://api.magiclane.net/test',
         expect.objectContaining({
           method: 'POST',
           data: { name: 'test' },
@@ -472,7 +474,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const mockResponse = { data: { result: 'original' }, status: 200 };
       vi.mocked(axios).mockResolvedValue(mockResponse);
 
-      const result = await pipeline.get('https://api.test.com');
+      const result = await pipeline.get('https://api.magiclane.net/test');
 
       expect(customPolicy.onResponse).toHaveBeenCalled();
       expect(result.data).toEqual({ modified: true });
@@ -483,7 +485,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       const genericError = new Error('Non-Axios error');
       vi.mocked(axios).mockRejectedValue(genericError);
 
-      await expect(pipeline.post('https://api.test.com', {})).rejects.toThrow('Non-Axios error');
+      await expect(pipeline.post('https://api.magiclane.net/test', {})).rejects.toThrow('Non-Axios error');
     });
 
     it('should not retry when policy returns false', async () => {
@@ -501,7 +503,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
       // Mock axios.isAxiosError to recognize our error
       (axios.isAxiosError as any) = vi.fn(() => true);
 
-      await expect(pipeline.post('https://api.test.com', {})).rejects.toThrow();
+      await expect(pipeline.post('https://api.magiclane.net/test', {})).rejects.toThrow();
 
       expect(customPolicy.onError).toHaveBeenCalledTimes(1);
       expect(axios).toHaveBeenCalledTimes(1);
@@ -540,7 +542,7 @@ describe('HttpPipeline - Enhanced Coverage', () => {
 
       (axios.isAxiosError as any) = vi.fn(() => true);
 
-      const result = await pipeline.get('https://api.test.com');
+      const result = await pipeline.get('https://api.magiclane.net/test');
 
       // Verify successful retry
       expect(result.status).toBe(200);

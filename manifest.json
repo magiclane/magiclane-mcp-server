@@ -1,10 +1,10 @@
 {
-  "manifest_version": "0.2",
+  "manifest_version": "0.3",
   "name": "magiclane-mcp-server",
   "display_name": "Magic Lane Maps MCP",
-  "version": "1.1.0",
-  "description": "Geospatial MCP server providing location search, route planning, isochrone analysis, and map rendering powered by Magic Lane's global mapping technology.",
-  "long_description": "The Magic Lane MCP Server enables AI agents to become geospatially intelligent assistants, capable of providing navigation guidance for pedestrians, cyclists, and drivers. Built on Magic Lane's advanced mapping and routing technology with global map data.",
+  "version": "1.1.1",
+  "description": "Geospatial MCP server providing location search, route planning, round-trip generation, isochrone reachability analysis, reverse geocoding, geofence management, and visual map rendering powered by Magic Lane's global mapping technology.",
+  "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, bike, or foot, generate circular round-trips, compute time or distance-based reachability polygons (isochrones), convert coordinates back to addresses, create and query geographic boundaries (geofences), and render all results as visual PNG map images. Built on Magic Lane's routing engine and global map data.",
   "author": {
     "name": "Magic Lane International B.V.",
     "url": "https://www.magiclane.com"
@@ -24,20 +24,32 @@
   },
   "tools": [
     {
-      "name": "magiclane-location_search",
-      "description": "Search for addresses, coordinates, and points of interest (POIs) using intelligent geocoding with category filtering."
+      "name": "location_search",
+      "description": "Geocode place names, addresses, POIs, businesses, and landmarks to geographic coordinates. Supports POI category filtering (e.g. restaurants, parking, hospitals) and reference-location-biased ranking. Returns coordinates, formatted addresses, and result metadata."
     },
     {
-      "name": "magiclane-route_planner",
-      "description": "Generate optimized routes between multiple waypoints with support for car, bike, and pedestrian modes, plus dynamic POI integration."
+      "name": "route_planner",
+      "description": "Calculate optimized routes between two or more locations for car, bicycle, or pedestrian transport modes. Resolves waypoints from place names or coordinates automatically. Returns turn-by-turn instructions, total distance, duration, and full route geometry."
     },
     {
-      "name": "magiclane-isochrone_calculator",
-      "description": "Calculate reachability polygons showing areas accessible within specific time or distance constraints from any location."
+      "name": "isochrone_calculator",
+      "description": "Generate isochrone polygons — geographic areas reachable within a given time (seconds) or distance (meters) from a starting point. Accepts coordinates or a place name as origin. Supports car, bicycle, and pedestrian transport modes. Useful for catchment-area analysis and service-zone mapping."
     },
     {
-      "name": "magiclane-route_render",
-      "description": "Render calculated routes and isochrones as visual map images for immediate geographical context."
+      "name": "reverse_geocode",
+      "description": "Convert geographic coordinates to structured address information (street, city, country, postal code). Supports three lookup modes: single-point lookup, area-based search within a bounding radius, and address discovery along a polyline path or route geometry."
+    },
+    {
+      "name": "round_trip",
+      "description": "Generate a circular route that departs from and returns to the same location. The loop extent is defined by a range value interpreted as seconds (fastest routing) or meters (shortest routing). Supports car, bicycle, and pedestrian modes. Returns route geometry, total distance, and duration."
+    },
+    {
+      "name": "geofence_manager",
+      "description": "Full CRUD management of geographic boundaries (geofences) and point-in-geofence spatial queries. Supports polygon, circle, and rectangle geometry types. Operations: create new geofences, read geofences by ID or bounding box, update geofence properties, delete geofences, and check whether one or more coordinates fall inside specified geofences."
+    },
+    {
+      "name": "static_map_render",
+      "description": "Render geographic data as visual PNG (or JPEG/WebP) map images. Supports four render types: 'routing' (calculate and draw a route), 'isochrone' (draw a reachability polygon), 'round_trip' (draw a circular route), and 'static_map' (render a location-centered or area map). Returns the image encoded as base64."
     }
   ],
   "user_config": {
@@ -49,6 +61,7 @@
       "required": true
     }
   },
+  "privacy_policies": ["https://www.magiclane.com/web/terms-and-conditions#privacy"],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

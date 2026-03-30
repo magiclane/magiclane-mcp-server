@@ -24,11 +24,11 @@ describe('HTTP Request Utilities', () => {
       const mockData = { results: [{ id: 1, name: 'Test' }] };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockResolvedValue({ data: mockData } as any);
 
-      const result = await fetchApiResponse('https://api.test.com', { query: 'test' });
+      const result = await fetchApiResponse('https://api.magiclane.net/test', { query: 'test' });
 
       expect(result).toEqual(mockData);
       expect(httpPipelineModule.httpPipeline.post).toHaveBeenCalledWith(
-        'https://api.test.com',
+        'https://api.magiclane.net/test',
         { query: 'test' },
         expect.objectContaining({
           headers: expect.objectContaining({
@@ -45,7 +45,7 @@ describe('HTTP Request Utilities', () => {
       (networkError as any).request = {};
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(networkError);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Network error');
@@ -58,7 +58,7 @@ describe('HTTP Request Utilities', () => {
       (timeoutError as any).isAxiosError = true;
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(timeoutError);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('timed out');
@@ -76,7 +76,7 @@ describe('HTTP Request Utilities', () => {
       };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(errorResponse as any);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('500');
@@ -89,11 +89,11 @@ describe('HTTP Request Utilities', () => {
       const mockData = { id: 123, status: 'completed' };
       vi.mocked(httpPipelineModule.httpPipeline.get).mockResolvedValue({ data: mockData } as any);
 
-      const result = await fetchGetApiResponse('https://api.test.com/status/123');
+      const result = await fetchGetApiResponse('https://api.magiclane.net/test/status/123');
 
       expect(result).toEqual(mockData);
       expect(httpPipelineModule.httpPipeline.get).toHaveBeenCalledWith(
-        'https://api.test.com/status/123',
+        'https://api.magiclane.net/test/status/123',
         expect.objectContaining({
           headers: expect.objectContaining({
             'Content-Type': 'application/json',
@@ -109,7 +109,7 @@ describe('HTTP Request Utilities', () => {
       (error as any).request = {};
       vi.mocked(httpPipelineModule.httpPipeline.get).mockRejectedValue(error);
 
-      const result = await fetchGetApiResponse('https://api.test.com/missing');
+      const result = await fetchGetApiResponse('https://api.magiclane.net/test/missing');
 
       expect(result).toHaveProperty('error');
       expect((result as any).status_code).toBe(503);
@@ -126,7 +126,7 @@ describe('HTTP Request Utilities', () => {
       };
       vi.mocked(httpPipelineModule.httpPipeline.get).mockRejectedValue(notFoundError as any);
 
-      const result = await fetchGetApiResponse('https://api.test.com/missing');
+      const result = await fetchGetApiResponse('https://api.magiclane.net/test/missing');
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('404');
@@ -192,7 +192,7 @@ describe('HTTP Request Utilities', () => {
     it('should handle null responses', async () => {
       vi.mocked(httpPipelineModule.httpPipeline.post).mockResolvedValue({ data: null } as any);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toBeNull();
     });
@@ -208,7 +208,7 @@ describe('HTTP Request Utilities', () => {
       };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(malformedError as any);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('500');
@@ -221,7 +221,7 @@ describe('HTTP Request Utilities', () => {
       (connRefusedError as any).isAxiosError = true;
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(connRefusedError);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Connection to the server failed');
@@ -235,7 +235,7 @@ describe('HTTP Request Utilities', () => {
       (requestError as any).message = 'Request configuration error';
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(requestError);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Request error');
@@ -246,7 +246,7 @@ describe('HTTP Request Utilities', () => {
       const genericError = new Error('Unknown error type');
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(genericError);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Unexpected error');
@@ -265,7 +265,7 @@ describe('HTTP Request Utilities', () => {
       };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(longDataError as any);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error.length).toBeLessThan(600);
@@ -284,11 +284,68 @@ describe('HTTP Request Utilities', () => {
       };
       vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(numericDataError as any);
 
-      const result = await fetchApiResponse('https://api.test.com', {});
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
 
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('HTTP 422 Unprocessable Entity: 42');
       expect((result as any).status_code).toBe(422);
+    });
+
+    it('should decode Uint8Array response data via TextDecoder', async () => {
+      const encoded = new TextEncoder().encode('binary error body');
+      const uint8Error = {
+        isAxiosError: true,
+        response: {
+          status: 502,
+          statusText: 'Bad Gateway',
+          data: encoded,
+        },
+      };
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(uint8Error as any);
+
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('binary error body');
+      expect((result as any).status_code).toBe(502);
+    });
+
+    it('should decode ArrayBuffer response data via TextDecoder', async () => {
+      const encoded = new TextEncoder().encode('arraybuffer error body');
+      const arrayBufferError = {
+        isAxiosError: true,
+        response: {
+          status: 503,
+          statusText: 'Service Unavailable',
+          data: encoded.buffer,
+        },
+      };
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(arrayBufferError as any);
+
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('arraybuffer error body');
+      expect((result as any).status_code).toBe(503);
+    });
+
+    it('should use data.error when response object contains an error property', async () => {
+      const errorWithErrorKey = {
+        isAxiosError: true,
+        response: {
+          status: 409,
+          statusText: 'Conflict',
+          data: { error: 'resource already exists', code: 'DUPLICATE' },
+        },
+      };
+      vi.mocked(httpPipelineModule.httpPipeline.post).mockRejectedValue(errorWithErrorKey as any);
+
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('resource already exists');
+      expect((result as any).error).not.toContain('DUPLICATE');
+      expect((result as any).status_code).toBe(409);
     });
   });
 });

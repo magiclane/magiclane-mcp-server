@@ -17,16 +17,14 @@ export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParameters
   readonly name = 'reverse_geocode';
 
   readonly description =
-    'Convert geographic coordinates to addresses (reverse geocoding). ' +
-    'IMPORTANT: At least one of coordinates, insideArea, or along MUST be provided ' +
-    'Use this tool when the user: ' +
-    '1) Provides COORDINATES and wants to know the ADDRESS, ' +
-    '2) Wants addresses WITHIN A RADIUS/AREA of specific coordinates or a location, ' +
-    '3) Wants addresses along a path or route → provide along, ' +
-    '4) Needs to find what place/address exists at specific geographic coordinates. ';
+    'Convert geographic coordinates to detailed address information (reverse geocoding). ' +
+    'Supports single-point lookup, area-based search within a radius, and address lookup along a path or route. ' +
+    'Requires at least one of: coordinates, insideArea, or along parameters.';
 
   readonly annotations = {
     title: 'Reverse Geocode',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {

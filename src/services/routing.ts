@@ -50,7 +50,6 @@ interface RoutingPayload {
     charger_overhead?: number;
     plate?: string;
   };
-  debug: boolean;
 }
 
 /**
@@ -102,7 +101,6 @@ function buildRoutingPayload(
       charger_overhead: parameters.vehicle?.ev?.charger_overhead,
       plate: parameters.vehicle?.plate,
     },
-    debug: true,
   };
 }
 

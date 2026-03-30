@@ -20,8 +20,7 @@ describe('RoundTripTool', () => {
   it('should have correct metadata', () => {
     expect(tool.name).toBe('round_trip');
     expect(tool.description).toContain('circular round-trip route');
-    expect(tool.description).toContain('loop route');
-    expect(tool.description).toContain('NOT a one-way route');
+    expect(tool.description).toContain('starts and ends at the same location');
     expect(tool.inputSchema).toBeDefined();
     expect(tool.annotations).toBeDefined();
     expect(tool.annotations.title).toBe('Round Trip');

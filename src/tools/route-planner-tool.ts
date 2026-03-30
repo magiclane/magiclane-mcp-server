@@ -17,12 +17,14 @@ export class RoutePlannerTool extends BaseTool<typeof RoutingParametersSchema> {
   readonly name = 'route_planner';
 
   readonly description =
-    'Always use this tool when the user asks to create, plan, or calculate a route — including when the user specifies stops or places (e.g. POIs) along the way. ' +
-    'If the user asks for stops at specific POIs, this tool will automatically search for those waypoints and intermediate points along the route. ' +
-    'Do NOT use this tool for isochrone or location-only searches.';
+    'Calculate optimized routes between two or more locations for car, bicycle, or pedestrian transport modes. ' +
+    'Supports multi-stop routing with automatic waypoint resolution from place names or coordinates. ' +
+    'Returns turn-by-turn instructions, distance, duration, and route geometry.';
 
   readonly annotations = {
     title: 'Route Planner',
+    readOnlyHint: true,
+    openWorldHint: true,
   };
 
   constructor() {
