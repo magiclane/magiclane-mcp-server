@@ -33,7 +33,7 @@ describe('Static Map Render Service', () => {
     vi.restoreAllMocks();
   });
 
-  describe('getRenderedPath', () => {
+  describe('should render paths correctly', () => {
     it('should render a path with multiple coordinates', async () => {
       const mockImageData = new Uint8Array(Buffer.from('fake-image-data'));
       mockImageResponse = mockImageData;

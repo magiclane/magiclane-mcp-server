@@ -47,16 +47,6 @@ describe('Type Utilities', () => {
       expect(isErrorResponse(invalidError)).toBe(false);
     });
 
-    it('should handle objects that throw during property access', () => {
-      const throwingObject = {
-        get error() {
-          throw new Error('Property access error');
-        },
-      };
-
-      expect(isErrorResponse(throwingObject)).toBe(false);
-    });
-
     it('should handle circular references without throwing', () => {
       const circular: any = { error: 'test' };
       circular.self = circular;

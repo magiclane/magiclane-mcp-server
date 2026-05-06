@@ -127,24 +127,21 @@ export const ProfilePreference = z.enum([
  */
 export const FuelType = z.enum(['electric', 'petrol', 'diesel', 'lpg']);
 
-// === ROUND TRIP ENUMS ---
-
-/**
- * Transport modes available for round trip calculations
- */
-export const RoundTripTransportType = z.enum(['car', 'bike', 'pedestrian']);
-
 // === RENDERING ENUMS ---
-
 /**
  * Render type enumeration
  */
-export const RenderType = z.enum(['routing', 'isochrone', 'round_trip', 'static_map']);
+export const RenderType = z.enum(['map_location', 'routing', 'isochrone', 'round_trip']);
 
 /**
  * Output render format enumeration
  */
 export const RenderFormat = z.enum(['image/png', 'image/jpeg', 'image/webp']);
+
+/**
+ * Display type for the interactive map.
+ */
+export const InteractiveMapDisplayType = z.enum(['location', 'routing', 'isochrone', 'round_trip', 'search_results']);
 
 // === GEOfENCE ENUMS ---
 

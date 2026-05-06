@@ -17,6 +17,7 @@ import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { getIsochroneFrame } from '../services/isochrone.js';
 import type { IsochroneParameters } from '../schemas/isochrone-parameters.js';
 import type { RoutingParameters } from '../schemas/routing-parameters.js';
+import { RenderType } from '../types/enums.js';
 
 /**
  * Route rendering tool - generates visual map images of calculated routes
@@ -50,19 +51,19 @@ export class MapRenderTool extends BaseTool<typeof RenderParametersSchema> {
     let renderBuffer: Uint8Array | ErrorResponse | null = null;
 
     switch (render_type) {
-      case 'routing':
+      case RenderType.Enum.routing:
         renderBuffer = await getRoutingFrame(parameters as RoutingParameters, output_format);
         break;
 
-      case 'isochrone':
+      case RenderType.Enum.isochrone:
         renderBuffer = await getIsochroneFrame(parameters as IsochroneParameters, output_format);
         break;
 
-      case 'round_trip':
+      case RenderType.Enum.round_trip:
         renderBuffer = await getRoundTripFrame(parameters as RoundTripParameters, output_format);
         break;
 
-      case 'static_map':
+      case RenderType.Enum.map_location:
         renderBuffer = await getRenderedMap(parameters as SimpleMapParameters, output_format);
         break;
 

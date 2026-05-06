@@ -193,4 +193,4 @@ This method uses Docker to run the MCP server in an isolated container:
 2. **Check MCP Status**: Look for MCP server indicators in VS Code
 3. **Verify in Tools Menu**: You should see "MagicLane Server" appear in the GitHub Copilot tools menu
 
-![MagicLane Server in tools menu](./images/vscode-tools.png)
+![MagicLane Server in tools menu](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/vscode-tools.png?raw=true)

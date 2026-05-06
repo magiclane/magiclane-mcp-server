@@ -26,6 +26,8 @@ By leveraging **Magic Lane's global map data** and **real-time geospatial intell
 
 - **Geofence Management** - Create, manage, and query geographic boundaries for asset monitoring, location-based alerts, and spatial analysis with support for polygons, circles, and rectangles.
 
+- **Interactive Map** - Display an interactive vector tile map directly inside the conversation using MapLibre GL JS and MagicLane vector tiles. Supports location views, route visualization, isochrone overlays, round trip routes, and search result markers with pan/zoom interactions.
+
 The map functionalities can be visualized as high-quality map images through our new beta feature:
 
 - **Static Map Rendering** - Generate custom map views with markers, bounding boxes, or location-centered areas without route calculation, complementing route visualization for routes, isochrones, and round trips.
@@ -34,7 +36,7 @@ Together, these capabilities enable AI agents to act as **true geospatial copilo
 
 **Transport Options:** The server supports both **stdio** (for MCP-native clients like Claude Desktop) and **HTTP** (for web applications, serverless deployments, and custom integrations).
 
-![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/claude-demo.gif?raw=true)
+![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/demo.gif?raw=true)
 
 ## Getting Started
 
@@ -178,6 +180,8 @@ The container runs with `--enable-source-maps` for better stack traces in produc
 
 The **Magic Lane MCP Server** provides several integrated geospatial tools that enable AI systems to search, plan, analyze, and visualize routes and locations.
 
+> Looking for rendered map images and live interactive map demos? See **[Visual Examples](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/visual-examples.md)**.
+
 ## 1. Location Search
 
 The **Location Search Tool** uses the [Magic Lane Search REST API](https://developer.magiclane.com/docs/cloud-rest-api/guides/locations-search/search-api) to find:
@@ -271,7 +275,7 @@ The **Routing Planner Tool** generates optimized routes between multiple points 
 
 ## 3. Isochrone Calculator
 
-The **Isochrone Calculator Tool** provides spatial analysis to determine all areas reachable from a reference point within specific travel time or distance constraints using the using the [Magic Lane Isochrones REST API](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/isochrones-api). This enables AI systems to analyze accessibility zones, service coverage areas, and reachability studies.
+The **Isochrone Calculator Tool** provides spatial analysis to determine all areas reachable from a reference point within specific travel time or distance constraints using the [Magic Lane Isochrones REST API](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/isochrones-api). This enables AI systems to analyze accessibility zones, service coverage areas, and reachability studies.
 
 **Key Features:**
 
@@ -282,14 +286,14 @@ The **Isochrone Calculator Tool** provides spatial analysis to determine all are
 
 #### Input Parameters
 
-|    Parameter     |  Type  |   Default   | Description                                                                                      |
-| :--------------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
-| `transport_mode` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
-|  `routing_type`  | string | `"fastest"` | Routing type (`fastest`, `shortest`, `economic`, `scenic`)                                       |
-|   `departure`    | string |      -      | Starting point location (name or coordinates)                                                    |
-|     `ranges`     | array  |      -      | Range list (meters if routing type is `shortest`, seconds if routing type is `fastest`)          |
-|     `avoid`      | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
-|    `language`    | string |   `"en"`    | Result language (ISO 3166-1_3 or ISO 3166-1_2)                                                   |
+|  Parameter  |  Type  |   Default   | Description                                                                                      |
+| :---------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
+| `transport` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
+|   `type`    | string | `"fastest"` | Routing type (`fastest`, `shortest`, `economic`, `scenic`)                                       |
+| `departure` | string |      -      | Starting point location (name or coordinates)                                                    |
+|  `ranges`   | array  |      -      | Range list (meters if `type` is `shortest`, seconds if `type` is `fastest`)                      |
+|   `avoid`   | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
+|  `locale`   | string |   `"en"`    | Result language (ISO 639-1 language code)                                                        |
 
 #### Example Prompts
 
@@ -311,15 +315,15 @@ The **Round Trip Planner Tool** generates circular routes that start and end at 
 
 #### Input Parameters
 
-|    Parameter     |  Type  |   Default   | Description                                                                                      |
-| :--------------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
-| `transport_mode` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
-|  `routing_type`  | string | `"fastest"` | Routing type (`fastest` or `shortest`)                                                           |
-|   `departure`    | string |      -      | Starting point location (name or coordinates) - also the return destination                      |
-|     `range`      | number |      -      | Route range (meters if routing type is `shortest`, seconds if routing type is `fastest`)         |
-|     `avoid`      | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
-|  `random_seed`   | number |     `0`     | Seed for route generation reproducibility                                                        |
-|    `language`    | string |   `"en"`    | Result language (ISO 3166-1)                                                                     |
+|   Parameter   |  Type  |   Default   | Description                                                                                      |
+| :-----------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
+|  `transport`  | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
+|    `type`     | string | `"fastest"` | Routing type (`fastest` or `shortest`)                                                           |
+|  `departure`  | string |      -      | Starting point location (name or coordinates) - also the return destination                      |
+|    `range`    | number |      -      | Route range (meters if `type` is `shortest`, seconds if `type` is `fastest`)                     |
+|    `avoid`    | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
+| `random_seed` | number |     `0`     | Seed for route generation reproducibility                                                        |
+|   `locale`    | string |   `"en"`    | Result language (ISO 639-1 language code)                                                        |
 
 #### Example Prompts
 
@@ -348,13 +352,13 @@ The **Reverse Geocoding Tool** converts geographic coordinates or areas into det
 
 #### Input Parameters
 
-| Parameter  |  Type  | Default | Description                                                                                                                                                                                                                                              |
-| :--------: | :----: | :-----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|    `at`    | object |    -    | Specific coordinate point [longitude, latitude] for address lookup                                                                                                                                                                                       |
-|    `in`    | object |    -    | Area definition using a rectangular area defined by `east`, `west`, `north`, `south` boundaries, circular area defined by `center` coordinates and `radius` in meters or a custom area defined by polyline string or coordinate array (minimum 3 points) |
-|  `along`   | object |    -    | Path definition (encoded polyline or coordinates) with radius (in meters) to find addresses along                                                                                                                                                        |
-|  `limit`   | number |   `5`   | Maximum number of results to return                                                                                                                                                                                                                      |
-| `language` | string | `"en"`  | Result language (ISO 3166-1)                                                                                                                                                                                                                             |
+|   Parameter   |  Type  | Default | Description                                                                                                                                                                                                      |
+| :-----------: | :----: | :-----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `coordinates` | object |    -    | Specific coordinate point `{ longitude, latitude }` for address lookup                                                                                                                                           |
+| `insideArea`  | object |    -    | Area definition: bounding box (`bbox`) with `east`, `west`, `north`, `south` boundaries; circular area with `center` and `radius` meters; or polygon from polyline string or coordinate array (minimum 3 points) |
+|    `along`    | object |    -    | Path definition (encoded polyline or coordinates) with `radius` in meters to find addresses along                                                                                                                |
+|    `limit`    | number |   `5`   | Maximum number of results to return                                                                                                                                                                              |
+|   `locale`    | string | `"en"`  | Result language (ISO 639-2/639-3 language code)                                                                                                                                                                  |
 
 #### Example Prompts
 
@@ -436,51 +440,81 @@ The **Geofence Manager Tool** provides comprehensive geofence operations for def
   - "List all geofences within the bounding box covering Manhattan: north 40.8820, south 40.7006, east -73.9070, west -74.0479."
   - "Find all geofences near Times Square within 1000 meters and show their names and keywords."
 
-## 7. Renderer
+## 7. Static Map Renderer
 
-The **Renderer Tool** generates visual map images of calculated routes, isochrones, round trips, and static maps using the Magic Lane rendering service. This tool provides immediate geographical context by creating images that display geographic data overlaid on maps.
+The **Renderer Tool** generates static map images of calculated routes, isochrones, round trips, and custom map views using the Magic Lane rendering service. It delivers immediate visual context by overlaying geographic data on a map and returning the result as an embedded image.
 
-#### Key Features:
+**Key Features:**
 
-- Visual route/isochrone/round-trip representation as PNG (default), JPEG, or WebP format (modern, efficient)
-- Automatic viewport calculation for optimal map framing
-- Static map generation with custom bounding boxes or location-centered views
-- Embedded in MCP client as base64-encoded images
+- Renders routes, isochrones, and round trips as PNG (default), JPEG, or WebP images
+- Automatically calculates the optimal viewport to frame all relevant data
+- Generates static map views centered on a location or bounded by custom coordinates
+- Delivers images directly to the MCP client as base64-encoded data
 
 #### Input Parameters
 
-**Routing, Isochrone, and Round Trip:** Uses the same parameters as their respective calculation tools to render calculated routes with full path visualization, reachability polygons as colored areas, or circular routes with start/end point.
-
-**Static Map:**
-
-|     Parameter     |  Type  | Default | Description                                        |
-| :---------------: | :----: | :-----: | -------------------------------------------------- |
-|      `width`      | number |  `800`  | Image width in pixels (200-2000)                   |
-|     `height`      | number |  `600`  | Image height in pixels (200-2000)                  |
-|     `corners`     | array  |    -    | Bounding box as [minLon, minLat, maxLon, maxLat]   |
-| `around_location` | object |    -    | Reference location with distance for centered view |
+|    Parameter    |  Type  |    Default    | Description                                                                                                                                                                                                                                                                                                                                                                                                                |
+| :-------------: | :----: | :-----------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  `render_type`  | string |       -       | Visualization type: `routing`, `isochrone`, `round_trip`, or `map_location`                                                                                                                                                                                                                                                                                                                                                |
+| `output_format` | string | `"image/png"` | Output image format: `image/png` (default), `image/jpeg`, or `image/webp`                                                                                                                                                                                                                                                                                                                                                  |
+|  `parameters`   | object |       -       | Parameters matching the selected `render_type`. For `routing`, `isochrone`, and `round_trip`, accepts the same parameters as the respective calculation tool. For `map_location`: `width` (px, default 800), `height` (px, default 600), `corners` (`[minLon, minLat, maxLon, maxLat]`) to fit a bounding box, or `around_location` (`referenceLocation` + `distance` radius in meters, default 500) to center on a point. |
 
 #### Example Prompts
 
 - **Route representation**
-  - I'm at 10 Downing Street, London - please show a driving route to St Paul's Cathedral.
-
-![Route representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/route.png?raw=true)
+  - "I'm at 10 Downing Street, London - please show a driving route to St Paul's Cathedral."
 
 - **Round Trip representation**
-  - Visualize a 5.5km jogging route starting from the Rijksmuseum in Amsterdam.
-
-![Round trip representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/round-trip.png?raw=true)
+  - "Visualize a 5.5km jogging route starting from the Rijksmuseum in Amsterdam."
 
 - **Isochrone representation**
-  - Please display a map of Paris with a 15-minute walking isochrone.
-
-![Isochrone representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/isochrone.png?raw=true)
+  - "Please display a map of Paris with a 15-minute walking isochrone."
 
 - **Static Map representation**
-  - Display a wide view of Miami, including beach and the Art Deco Historic District.
+  - "Display a wide view of Miami, including beach and the Art Deco Historic District."
 
-![Static map representation Overview](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/static-map.png?raw=true)
+> See [Visual Examples](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/visual-examples.md) for rendered output of these prompts.
+
+## 8. Interactive Map
+
+The **Interactive Map Tool** renders MagicLane vector tiles in a fully interactive map directly inside the conversation using MapLibre GL JS and MCP Apps. Unlike the static renderer, users can pan, zoom, and explore the map widget without leaving the chat client.
+
+**Key Features:**
+
+- Streams live vector tiles from MagicLane's global map service
+- Automatically fits the viewport to the displayed data — location, route, isochrone, round trip, or search results
+- Supports pan and zoom interactions within MCP Apps-compatible clients
+
+#### Input Parameters
+
+|   Parameter    |  Type  | Default | Description                                                                                                                                                                                                                                       |
+| :------------: | :----: | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `display_type` | string |    -    | Display mode: `location`, `routing`, `isochrone`, `round_trip`, or `search_results`                                                                                                                                                               |
+|     `zoom`     | number |  `12`   | Map zoom level (0 = world view, 16 = street level). Ignored for `routing`, `isochrone`, and `round_trip` — viewport is auto-fitted to the data.                                                                                                   |
+|  `parameters`  | object |    -    | Accepts the same parameters as the corresponding calculation tool. Renders routes with full path visualization, reachability polygons as shaded areas, or circular routes with marked start/end points, depending on the selected `display_type`. |
+
+#### Example Prompts
+
+- **Location View**
+  - "Show me an interactive map centered on the Eiffel Tower"
+  - "Display an interactive map of downtown Tokyo."
+
+- **Route Visualization**
+  - "Show an interactive map of the driving route from Amsterdam to Brussels."
+  - "Display a bike route from Central Park to Brooklyn Bridge on an interactive map, including a stop to pharmacy."
+
+- **Isochrone Overlay**
+  - "Show on an interactive map everywhere I can reach by car in 30 minutes from Berlin Central Station."
+  - "Display a walking isochrone of 20 minutes from Trafalgar Square on an interactive map."
+
+- **Round Trip**
+  - "Show a 10 km jogging loop from Vondelpark on an interactive map."
+
+- **Search Results**
+  - "Show all coffee shops near the Louvre on an interactive map."
+  - "Display restaurants within 1 km of Notre-Dame on an interactive map."
+
+> Browse runnable HTML demos for each `display_type` in [Visual Examples](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/visual-examples.md#interactive-map).
 
 ---
 
@@ -553,7 +587,7 @@ Magic Lane is committed to protecting your privacy and handling your data respon
 - No personal or proprietary location data is shared with third parties
 - Traffic and routing data is aggregated and anonymized at the source
 
-For detailed information, review our [Terms of Service](https://www.magiclane.com/web/terms-and-conditions). and [Privacy Policy](https://www.magiclane.com/web/terms-and-conditions#privacy).
+For detailed information, review our [Terms of Service](https://www.magiclane.com/web/terms-and-conditions) and [Privacy Policy](https://www.magiclane.com/web/terms-and-conditions#privacy).
 
 ---
 

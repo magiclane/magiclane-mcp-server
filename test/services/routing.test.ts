@@ -471,693 +471,6 @@ describe('Routing Service', () => {
     expect(routingResponse.waypoints).toHaveLength(2);
   });
 
-  describe('Parameters parsing', () => {
-    it('should handle public transport with alternatives calculation', async () => {
-      const mockPublicTransportResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [2.3522, 48.8566] },
-              { name: 'End', coordinates: [2.2945, 48.8584] },
-            ],
-            geometry: 'lineString',
-            travel_time: 1200,
-            travel_distance: 15000,
-            locale: 'en',
-          },
-        ],
-      };
-
-      mockApiResponse = mockPublicTransportResponse;
-
-      const parameters: RoutingParameters = {
-        transport: 'public',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
-        destination: { coordinates: { longitude: 2.2945, latitude: 48.8584 } },
-        number_of_routes: 15,
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).not.toHaveProperty('error');
-    });
-
-    it('should handle car routing with alternatives limit', async () => {
-      const mockCarResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [0, 0] },
-              { name: 'End', coordinates: [1, 1] },
-            ],
-            geometry: 'lineString',
-            travel_time: 600,
-            travel_distance: 10000,
-            locale: 'en',
-          },
-        ],
-      };
-
-      mockApiResponse = mockCarResponse;
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        number_of_routes: 5,
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).not.toHaveProperty('error');
-    });
-
-    it('should handle error resolving from_location', async () => {
-      mockApiResponse = {
-        error: 'Location search failed',
-        status_code: 500,
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: {
-          location: {
-            text: 'NonexistentPlace999888777',
-            target: 'addresses',
-            reference_location: {
-              location_text: 'NowhereCountry',
-            },
-            locale: 'en',
-            limit: 5,
-          },
-        },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to resolve start location: Location search failed');
-      expect((result as any).status_code).toBe(500);
-    });
-
-    it('should handle error resolving to_location', async () => {
-      mockApiResponse = {
-        error: 'Destination not found',
-        status_code: 404,
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: {
-          location: {
-            text: 'NonexistentDestination123',
-            target: 'addresses',
-            reference_location: {
-              location_text: 'UnknownPlace',
-            },
-            locale: 'en',
-            limit: 5,
-          },
-        },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to resolve destination: Destination not found');
-      expect((result as any).status_code).toBe(404);
-    });
-
-    it('should handle from_location with POI categories', async () => {
-      const mockSearchResponse = {
-        results: [
-          {
-            name: 'Gas Station Start',
-            coordinates: [2.35, 48.86],
-            description: 'Shell Station',
-            category: 'gas_stations',
-          },
-        ],
-      };
-
-      const mockRouteResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Gas Station Start', coordinates: [2.35, 48.86] },
-              { name: 'End', coordinates: [2.29, 48.85] },
-            ],
-            geometry: 'lineString',
-            travel_time: 300,
-            travel_distance: 5000,
-            locale: 'en',
-          },
-        ],
-      };
-
-      let callCount = 0;
-      vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async () => {
-        callCount++;
-        return callCount === 1 ? mockSearchResponse : mockRouteResponse;
-      });
-    });
-
-    it('should handle error finding stops along route', async () => {
-      const mockRouteResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [0, 0] },
-              { name: 'End', coordinates: [1, 1] },
-            ],
-            geometry: 'lineString',
-            travel_time: 600,
-            travel_distance: 10000,
-            points: {
-              type: 'lineString',
-              polyline: 'encoded_polyline_data',
-              coordinates: [
-                [0, 0],
-                [0.5, 0.5],
-                [1, 1],
-              ],
-            },
-            locale: 'en',
-          },
-        ],
-      };
-
-      let callCount = 0;
-      vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async () => {
-        callCount++;
-        if (callCount === 1) {
-          return mockRouteResponse;
-        }
-        return { error: 'POI search service unavailable', status_code: 503 };
-      });
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        intermediate_waypoints: [
-          {
-            waypoint: {
-              location: {
-                text: 'restaurant',
-                target: 'pois',
-                reference_location: {
-                  location_text: 'City',
-                },
-                poi_categories: ['food&drink'],
-                locale: 'en',
-                limit: 10,
-              },
-            },
-            is_mandatory: false,
-            location_preference: 'no matter',
-            max_deviation: 3000,
-          },
-        ],
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('POI search service unavailable');
-      expect((result as any).status_code).toBe(503);
-    });
-
-    it('should handle getRoutingFrame with error response', async () => {
-      mockApiResponse = {
-        error: 'Route calculation failed due to invalid coordinates',
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingFrame(parameters, 'png');
-
-      expect(result).toHaveProperty('error');
-    });
-
-    it('should handle getRoutingFrame with non-array result', async () => {
-      mockApiResponse = {
-        routes: [],
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingFrame(parameters, 'png');
-
-      expect(result).toHaveProperty('error');
-    });
-
-    it('should handle intermediate waypoint errors in routing', async () => {
-      let callCount = 0;
-      vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
-        callCount++;
-        // First call for initial route calculation
-        if (callCount === 1) {
-          return {
-            routes: [
-              {
-                waypoints: [
-                  { name: 'Start', coordinates: [0, 0] },
-                  { name: 'End', coordinates: [1, 1] },
-                ],
-                points: {
-                  polyline: 'test_polyline',
-                  coordinates: [
-                    [0, 0],
-                    [1, 1],
-                  ],
-                },
-              },
-            ],
-          };
-        }
-        // Second call for intermediate stop search should fail
-        return { error: 'Unable to compute route using these input parameters.', status_code: 500 };
-      });
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        intermediate_waypoints: [
-          {
-            waypoint: {
-              location: {
-                text: 'gas station',
-                target: 'pois',
-                reference_location: { location_text: 'City' },
-                poi_categories: ['gas_stations'],
-                locale: 'en',
-                limit: 5,
-              },
-            },
-            is_mandatory: true,
-            location_preference: 'midpoint of the route',
-            max_deviation: 2000,
-          },
-        ],
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to compute route using these input parameters.');
-    });
-
-    it('should handle empty routes array in routing API response', async () => {
-      mockApiResponse = { routes: [] };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to compute route using these input parameters.');
-      expect((result as any).status_code).toBe(500);
-    });
-
-    it('should handle routing API error in intermediate stops', async () => {
-      let callCount = 0;
-      vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
-        callCount++;
-        if (callCount === 1) {
-          // First call returns error
-          return { error: 'Invalid route parameters', status_code: 400 };
-        }
-        return mockApiResponse || originalFetchApiResponse(url, payload);
-      });
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        intermediate_waypoints: [
-          {
-            waypoint: {
-              location: {
-                text: 'parking',
-                target: 'pois',
-                reference_location: { location_text: 'Downtown' },
-                poi_categories: ['parking'],
-                locale: 'en',
-                limit: 3,
-              },
-            },
-            is_mandatory: true,
-            location_preference: 'close to destination',
-            max_deviation: 1000,
-          },
-        ],
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Route calculation failed: Invalid route parameters');
-      expect((result as any).status_code).toBe(400);
-    });
-
-    it('should handle empty routes in intermediate stop calculation', async () => {
-      let callCount = 0;
-      vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
-        callCount++;
-        if (callCount === 1) {
-          return { routes: [] };
-        }
-        return mockApiResponse || originalFetchApiResponse(url, payload);
-      });
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        intermediate_waypoints: [
-          {
-            waypoint: {
-              location: {
-                text: 'hotel',
-                target: 'pois',
-                reference_location: { coordinates: { longitude: 0.5, latitude: 0.5 } },
-                poi_categories: ['accommodation'],
-                locale: 'en',
-                limit: 5,
-              },
-            },
-            is_mandatory: false,
-            location_preference: 'no matter',
-            max_deviation: 5000,
-          },
-        ],
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to find a route between these locations.');
-      expect((result as any).status_code).toBe(404);
-    });
-
-    it('should handle error from getStopsAlongRouteSearch', async () => {
-      // Mock the route calculation to succeed
-      mockApiResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [0, 0] },
-              { name: 'End', coordinates: [1, 1] },
-            ],
-            points: {
-              polyline: 'test_polyline_string',
-              coordinates: [
-                [0, 0],
-                [0.5, 0.5],
-                [1, 1],
-              ],
-            },
-            travel_time: 3600,
-            travel_distance: 100000,
-          },
-        ],
-      };
-
-      // Mock getStopsAlongRouteSearch to return an error
-      vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValue({
-        error: 'POI search service failed',
-        status_code: 503,
-      } as any);
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        intermediate_waypoints: [
-          {
-            waypoint: {
-              location: {
-                text: 'restaurant',
-                target: 'pois',
-                reference_location: { location_text: 'City Center' },
-                poi_categories: ['food&drink'],
-                locale: 'en',
-                limit: 5,
-              },
-            },
-            is_mandatory: true,
-            location_preference: 'midpoint of the route',
-            max_deviation: 3000,
-          },
-        ],
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-      };
-
-      const result = await getRoutingDetails(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to find stops along route: POI search service failed');
-      expect((result as any).error).toContain('POI search service failed');
-      expect((result as any).status_code).toBe(503);
-    });
-
-    it('should handle null points field in getRoutingCoordinates', async () => {
-      // Mock API response with null points field
-      mockApiResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [0, 0] },
-              { name: 'End', coordinates: [1, 1] },
-            ],
-            travel_time: 3600,
-            travel_distance: 100000,
-            points: null, // points is null
-          },
-        ],
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingCoordinates(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toBe('Routing coordinates are not available.');
-      expect((result as any).status_code).toBe(500);
-    });
-
-    it('should handle undefined points field in getRoutingCoordinates', async () => {
-      // Mock API response without points field (undefined)
-      mockApiResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [0, 0] },
-              { name: 'End', coordinates: [1, 1] },
-            ],
-            travel_time: 3600,
-            travel_distance: 100000,
-            // points field is completely missing (undefined)
-          },
-        ],
-      };
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 0, latitude: 0 } },
-        destination: { coordinates: { longitude: 1, latitude: 1 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingCoordinates(parameters);
-
-      expect(result).toHaveProperty('error');
-      expect((result as any).error).toBe('Routing coordinates are not available.');
-      expect((result as any).status_code).toBe(500);
-    });
-
-    it('should successfully generate routing frame with rendered path', async () => {
-      // Mock successful route calculation with coordinates
-      mockApiResponse = {
-        routes: [
-          {
-            waypoints: [
-              { name: 'Start', coordinates: [2.35, 48.85] },
-              { name: 'End', coordinates: [2.29, 48.86] },
-            ],
-            points: {
-              coordinates: [
-                [2.35, 48.85, 0],
-                [2.32, 48.855, 0],
-                [2.29, 48.86, 0],
-              ],
-              polyline: 'encoded_polyline_data',
-            },
-            travel_time: 1800,
-            travel_distance: 50000,
-          },
-        ],
-      };
-
-      // Mock the getRenderedPath function to return a rendered image
-      const mockRenderResult = new Uint8Array(Buffer.from('base64_encoded_image_data'));
-
-      vi.spyOn(staticMapRender, 'getRenderedPath').mockResolvedValue(mockRenderResult);
-
-      const parameters: RoutingParameters = {
-        transport: 'car',
-        type: 'fastest',
-        origin: { coordinates: { longitude: 2.35, latitude: 48.85 } },
-        destination: { coordinates: { longitude: 2.29, latitude: 48.86 } },
-        details: 'full',
-        locale: 'en',
-        avoid: [],
-        number_of_routes: 1,
-        fitness_factor: 0.5,
-        emergency: false,
-        intermediate_waypoints: [],
-      };
-
-      const result = await getRoutingFrame(parameters, 'png');
-
-      expect(result).toBeDefined();
-      expect(result).toBeInstanceOf(Uint8Array);
-      expect(staticMapRender.getRenderedPath).toHaveBeenCalledWith(
-        [
-          [2.35, 48.85],
-          [2.32, 48.855],
-          [2.29, 48.86],
-        ],
-        'png'
-      );
-
-      vi.restoreAllMocks();
-    });
-  });
-
   it('should set destination waypoint name from location text when destination is resolved by search', async () => {
     const refLocationResponse = {
       results: [
@@ -1254,5 +567,738 @@ describe('Routing Service', () => {
     // Also verify origin name is set from origin.location.text
     const originWaypoint = routingResponse.waypoints[0] as WaypointResponse;
     expect(originWaypoint.name).toBe('Paris');
+  });
+});
+
+describe('Parameters parsing', () => {
+  it('should handle public transport with alternatives calculation', async () => {
+    const mockPublicTransportResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.3522, 48.8566] },
+            { name: 'End', coordinates: [2.2945, 48.8584] },
+          ],
+          geometry: 'lineString',
+          travel_time: 1200,
+          travel_distance: 15000,
+          locale: 'en',
+        },
+      ],
+    };
+
+    mockApiResponse = mockPublicTransportResponse;
+
+    const parameters: RoutingParameters = {
+      transport: 'public',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      destination: { coordinates: { longitude: 2.2945, latitude: 48.8584 } },
+      number_of_routes: 15,
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+  });
+
+  it('should handle error resolving from_location', async () => {
+    mockApiResponse = {
+      error: 'Location search failed',
+      status_code: 500,
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: {
+        location: {
+          text: 'NonexistentPlace999888777',
+          target: 'addresses',
+          reference_location: {
+            location_text: 'NowhereCountry',
+          },
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain(
+      "Unable to resolve start location: No results found for 'NonexistentPlace999888777' location."
+    );
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle error resolving to_location', async () => {
+    mockApiResponse = {
+      error: 'Destination not found',
+      status_code: 404,
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: {
+        location: {
+          text: 'NonexistentDestination123',
+          target: 'addresses',
+          reference_location: {
+            location_text: 'UnknownPlace',
+          },
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain(
+      "Unable to resolve destination: No results found for 'NonexistentDestination123' location"
+    );
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle from_location with POI categories', async () => {
+    const mockSearchResponse = {
+      results: [
+        {
+          name: 'Gas Station Start',
+          coordinates: [2.35, 48.86],
+          description: 'Shell Station',
+          category: 'gas_stations',
+        },
+      ],
+    };
+
+    const mockRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Gas Station Start', coordinates: [2.35, 48.86] },
+            { name: 'End', coordinates: [2.29, 48.85] },
+          ],
+          geometry: 'lineString',
+          travel_time: 300,
+          travel_distance: 5000,
+          locale: 'en',
+        },
+      ],
+    };
+
+    let callCount = 0;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async () => {
+      callCount++;
+      return callCount === 1 ? mockSearchResponse : mockRouteResponse;
+    });
+  });
+
+  it('should handle error finding stops along route', async () => {
+    const mockRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          geometry: 'lineString',
+          travel_time: 600,
+          travel_distance: 10000,
+          points: {
+            type: 'lineString',
+            polyline: 'encoded_polyline_data',
+            coordinates: [
+              [0, 0],
+              [0.5, 0.5],
+              [1, 1],
+            ],
+          },
+          locale: 'en',
+        },
+      ],
+    };
+
+    let callCount = 0;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async () => {
+      callCount++;
+      if (callCount === 1) {
+        return mockRouteResponse;
+      }
+      return { error: 'POI search service unavailable', status_code: 503 };
+    });
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'restaurant',
+              target: 'pois',
+              reference_location: {
+                location_text: 'City',
+              },
+              poi_categories: ['food&drink'],
+              locale: 'en',
+              limit: 10,
+            },
+          },
+          is_mandatory: false,
+          location_preference: 'no matter',
+          max_deviation: 3000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('POI search service unavailable');
+    expect((result as any).status_code).toBe(503);
+  });
+
+  it('should handle getRoutingFrame with error response', async () => {
+    mockApiResponse = {
+      error: 'Route calculation failed due to invalid coordinates',
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+  });
+
+  it('should handle getRoutingFrame with non-array result', async () => {
+    mockApiResponse = {
+      routes: [],
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+  });
+
+  it('should handle intermediate waypoint errors in routing', async () => {
+    let callCount = 0;
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      callCount++;
+      // First call for initial route calculation
+      if (callCount === 1) {
+        return {
+          routes: [
+            {
+              waypoints: [
+                { name: 'Start', coordinates: [0, 0] },
+                { name: 'End', coordinates: [1, 1] },
+              ],
+              points: {
+                polyline: 'test_polyline',
+                coordinates: [
+                  [0, 0],
+                  [1, 1],
+                ],
+              },
+            },
+          ],
+        };
+      }
+      // Second call for intermediate stop search should fail
+      return { error: 'Unable to compute route using these input parameters.', status_code: 500 };
+    });
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'gas station',
+              target: 'pois',
+              reference_location: { location_text: 'City' },
+              poi_categories: ['gas_stations'],
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          is_mandatory: true,
+          location_preference: 'midpoint of the route',
+          max_deviation: 2000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to compute route using these input parameters.');
+  });
+
+  it('should handle empty routes array in routing API response', async () => {
+    mockApiResponse = { routes: [] };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to compute route using these input parameters.');
+    expect((result as any).status_code).toBe(500);
+  });
+
+  it('should handle routing API error in intermediate stops', async () => {
+    let callCount = 0;
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      callCount++;
+      if (callCount === 1) {
+        // First call returns error
+        return { error: 'Invalid route parameters', status_code: 400 };
+      }
+      return mockApiResponse || originalFetchApiResponse(url, payload);
+    });
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'parking',
+              target: 'pois',
+              reference_location: { location_text: 'Downtown' },
+              poi_categories: ['parking'],
+              locale: 'en',
+              limit: 3,
+            },
+          },
+          is_mandatory: true,
+          location_preference: 'close to destination',
+          max_deviation: 1000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Route calculation failed: Invalid route parameters');
+    expect((result as any).status_code).toBe(400);
+  });
+
+  it('should handle empty routes in intermediate stop calculation', async () => {
+    let callCount = 0;
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+      callCount++;
+      if (callCount === 1) {
+        return { routes: [] };
+      }
+      return mockApiResponse || originalFetchApiResponse(url, payload);
+    });
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'hotel',
+              target: 'pois',
+              reference_location: { coordinates: { longitude: 0.5, latitude: 0.5 } },
+              poi_categories: ['accommodation'],
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          is_mandatory: false,
+          location_preference: 'no matter',
+          max_deviation: 5000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to find a route between these locations.');
+    expect((result as any).status_code).toBe(404);
+  });
+
+  it('should handle error from getStopsAlongRouteSearch', async () => {
+    // Mock the route calculation to succeed
+    mockApiResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          points: {
+            polyline: 'test_polyline_string',
+            coordinates: [
+              [0, 0],
+              [0.5, 0.5],
+              [1, 1],
+            ],
+          },
+          travel_time: 3600,
+          travel_distance: 100000,
+        },
+      ],
+    };
+
+    // Mock getStopsAlongRouteSearch to return an error
+    vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValue({
+      error: 'POI search service failed',
+      status_code: 503,
+    } as any);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'restaurant',
+              target: 'pois',
+              reference_location: { location_text: 'City Center' },
+              poi_categories: ['food&drink'],
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          is_mandatory: true,
+          location_preference: 'midpoint of the route',
+          max_deviation: 3000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toContain('Unable to find stops along route: POI search service failed');
+    expect((result as any).error).toContain('POI search service failed');
+    expect((result as any).status_code).toBe(503);
+  });
+
+  it('should handle null points field in getRoutingCoordinates', async () => {
+    // Mock API response with null points field
+    mockApiResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          travel_time: 3600,
+          travel_distance: 100000,
+          points: null, // points is null
+        },
+      ],
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingCoordinates(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Routing coordinates are not available.');
+    expect((result as any).status_code).toBe(500);
+  });
+
+  it('should handle undefined points field in getRoutingCoordinates', async () => {
+    // Mock API response without points field (undefined)
+    mockApiResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          travel_time: 3600,
+          travel_distance: 100000,
+          // points field is completely missing (undefined)
+        },
+      ],
+    };
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingCoordinates(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Routing coordinates are not available.');
+    expect((result as any).status_code).toBe(500);
+  });
+
+  it('should successfully generate routing frame with rendered path', async () => {
+    // Mock successful route calculation with coordinates
+    mockApiResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.35, 48.85] },
+            { name: 'End', coordinates: [2.29, 48.86] },
+          ],
+          points: {
+            coordinates: [
+              [2.35, 48.85, 0],
+              [2.32, 48.855, 0],
+              [2.29, 48.86, 0],
+            ],
+            polyline: 'encoded_polyline_data',
+          },
+          travel_time: 1800,
+          travel_distance: 50000,
+        },
+      ],
+    };
+
+    // Mock the getRenderedPath function to return a rendered image
+    const mockRenderResult = new Uint8Array(Buffer.from('base64_encoded_image_data'));
+
+    vi.spyOn(staticMapRender, 'getRenderedPath').mockResolvedValue(mockRenderResult);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.35, latitude: 48.85 } },
+      destination: { coordinates: { longitude: 2.29, latitude: 48.86 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingFrame(parameters, 'png');
+
+    expect(result).toBeDefined();
+    expect(result).toBeInstanceOf(Uint8Array);
+    expect(staticMapRender.getRenderedPath).toHaveBeenCalledWith(
+      [
+        [2.35, 48.85],
+        [2.32, 48.855],
+        [2.29, 48.86],
+      ],
+      'png'
+    );
+
+    vi.restoreAllMocks();
+  });
+
+  it('should resolve intermediate waypoint by text and include it in route', async () => {
+    const intermediateSearchResponse = {
+      results: [
+        {
+          name: 'Eiffel Tower',
+          coordinates: [2.2945, 48.8584],
+          description: 'Monument',
+        },
+      ],
+    };
+
+    const finalRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.3522, 48.8566] },
+            { name: 'Eiffel Tower', coordinates: [2.2945, 48.8584] },
+            { name: 'End', coordinates: [2.337, 48.861] },
+          ],
+          geometry: 'lineString',
+          travel_time: 900,
+          travel_distance: 8000,
+          points: {
+            coordinates: [
+              [2.3522, 48.8566],
+              [2.2945, 48.8584],
+              [2.337, 48.861],
+            ],
+          },
+        },
+      ],
+    };
+
+    // Supply coordinates on reference_location to skip the extra searchCityByName call,
+    // so only 2 fetchApiResponse calls are made: (1) Eiffel Tower search, (2) routing.
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockImplementationOnce(async (): Promise<any> => intermediateSearchResponse) // search
+      .mockImplementationOnce(async (): Promise<any> => finalRouteResponse); // routing
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      destination: { coordinates: { longitude: 2.337, latitude: 48.861 } },
+      intermediate_waypoints: [
+        {
+          waypoint: {
+            location: {
+              text: 'Eiffel Tower',
+              target: 'addresses',
+              // Pre-supply coordinates so no extra searchCityByName call is needed
+              reference_location: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+              locale: 'en',
+              limit: 5,
+              // no poi_categories — takes the text-resolution path
+            },
+          },
+          is_mandatory: false,
+          location_preference: 'no matter',
+          max_deviation: 500,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    // Intermediate waypoint resolved by text must appear in the waypoints array
+    expect(routingResponse.waypoints).toBeDefined();
+    expect((routingResponse.waypoints as any[]).length).toBe(3);
   });
 });

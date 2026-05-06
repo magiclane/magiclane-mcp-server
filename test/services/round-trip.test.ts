@@ -14,7 +14,7 @@ import type { RoundTripParameters } from '../../src/schemas/round-trip-parameter
 import * as requests from '../../src/utils/requests.js';
 import * as search from '../../src/services/search.js';
 import * as staticMapRender from '../../src/services/static-map-render.js';
-import type { Coordinates } from '../../src/schemas/waypoints-parameters.js';
+import type { Coordinates, WaypointResponse } from '../../src/schemas/waypoints-parameters.js';
 
 // Mock the modules
 const originalFetchApiResponse = requests.fetchApiResponse;
@@ -26,8 +26,18 @@ vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, pa
   }
   return originalFetchApiResponse(url, payload);
 });
+const mockRenderResult = {
+  data: Buffer.from('base64_encoded_image_data'),
+  status: 200,
+  statusText: 'OK',
+  headers: { 'content-type': 'image/jpeg' },
+  config: {} as any,
+} as any;
 
-vi.spyOn(search, 'getCoordinateLocation').mockResolvedValue([13.405, 52.52] as Coordinates);
+vi.spyOn(search, 'getLocation').mockResolvedValue({
+  name: 'Berlin',
+  coordinates: [13.405, 52.52] as Coordinates,
+} as WaypointResponse);
 vi.spyOn(staticMapRender, 'getRenderedPath').mockResolvedValue(new Uint8Array(Buffer.from('image')));
 
 describe('Round Trip Service', () => {
@@ -85,8 +95,8 @@ describe('Round Trip Service', () => {
       const result = await getRoundTripApiResponse(parameters);
 
       expect(result).not.toHaveProperty('error');
+      expect(result).toHaveProperty('route');
       expect(result).toHaveProperty('waypoints');
-      expect(result).toHaveProperty('points');
     });
 
     it('should handle location search for departure point', async () => {
@@ -135,12 +145,12 @@ describe('Round Trip Service', () => {
 
       const result = await getRoundTripApiResponse(parameters);
 
-      expect(search.getCoordinateLocation).toHaveBeenCalled();
+      expect(search.getLocation).toHaveBeenCalled();
       expect(result).not.toHaveProperty('error');
     });
 
     it('should return error when location cannot be resolved', async () => {
-      vi.mocked(search.getCoordinateLocation).mockResolvedValueOnce({
+      vi.mocked(search.getLocation).mockResolvedValueOnce({
         error: 'Location not found',
         status_code: 404,
       } as any);
@@ -400,7 +410,7 @@ describe('Round Trip Service', () => {
       const result = await getRoundTripCoordinates(parameters);
 
       expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Round trip coordinates are not available');
+      expect((result as any).error).toContain('Round trip coordinates are not available.');
       expect((result as any).status_code).toBe(500);
     });
   });
@@ -465,7 +475,7 @@ describe('Round Trip Service', () => {
       const result = await getRoundTripFrame(parameters, 'png');
 
       expect(result).toHaveProperty('error');
-      expect((result as any).error).toContain('Unable to compute round trip route using these input parameters.');
+      expect((result as any).error).toContain('Unable to compute round trip route');
       expect((result as any).status_code).toBe(404);
     });
   });

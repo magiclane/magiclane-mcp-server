@@ -63,7 +63,7 @@ function convertWaypointToVrpOrder(waypointElement: WaypointResponse, orderId: n
  * @param {WaypointResponse} endPoint - Route destination waypoint with coordinates
  * @returns {VRPOptimizationPayload} Base VRP payload structure ready for order insertion
  */
-function buildPayload(startingPoint: WaypointResponse, endPoint: WaypointResponse): VRPOptimizationPayload {
+function buildVrpPayload(startingPoint: WaypointResponse, endPoint: WaypointResponse): VRPOptimizationPayload {
   return {
     configurationParameters: DEFAULT_VRP_CONFIG,
     orders: [],
@@ -108,7 +108,7 @@ export async function orderStopsViaVRPOptimization(
 ): Promise<WaypointResponse[] | ErrorResponse> {
   const startingPoint = fixedWaypoints[0];
   const endPoint = fixedWaypoints[fixedWaypoints.length - 1];
-  const payload = buildPayload(startingPoint, endPoint);
+  const payload = buildVrpPayload(startingPoint, endPoint);
 
   // Add discovered elements as VRP orders
   let orderId = 0;

@@ -342,7 +342,7 @@ describe('MapServer', () => {
       mapServer = new MapServer();
       expect((mapServer as any).tools).toBeDefined();
       expect(Array.isArray((mapServer as any).tools)).toBe(true);
-      expect((mapServer as any).tools.length).toBe(7);
+      expect((mapServer as any).tools.length).toBe(8);
     });
   });
 
@@ -513,6 +513,50 @@ describe('MapServer', () => {
       const server2 = new MapServer();
       expect(server1.getServer()).toBeDefined();
       expect(server2.getServer()).toBeDefined();
+    });
+  });
+
+  describe('main() .catch() handler (L154-156)', () => {
+    it('should call process.exit(1) when main() startup throws', async () => {
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+
+      // Register mocks BEFORE the fresh import so map-server.ts picks them up
+      vi.doMock('@modelcontextprotocol/sdk/server/mcp.js', () => ({
+        McpServer: class {
+          registerTool = vi.fn().mockReturnValue({ remove: () => {}, update: () => {} });
+          connect = vi.fn().mockRejectedValue(new Error('simulated startup failure'));
+          close = vi.fn().mockResolvedValue(undefined);
+          get server() {
+            return { sendLoggingMessage: vi.fn() };
+          }
+        },
+      }));
+      vi.doMock('@modelcontextprotocol/ext-apps/server', () => ({
+        registerAppTool: vi.fn(),
+        registerAppResource: vi.fn(),
+        RESOURCE_MIME_TYPE: 'application/vnd.mcp.app+html',
+      }));
+      vi.doMock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+        StdioServerTransport: class {},
+      }));
+
+      // Clear module registry so map-server.js re-executes (runs main().catch())
+      vi.resetModules();
+
+      // Fresh import — module-level main().catch(...) fires
+      await import('../../src/map-server.js');
+
+      // Yield to the micro/macro task queue so async main() can reject
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(exitSpy).toHaveBeenCalledWith(1);
+
+      // Cleanup mocks and module cache for subsequent tests
+      vi.doUnmock('@modelcontextprotocol/sdk/server/mcp.js');
+      vi.doUnmock('@modelcontextprotocol/ext-apps/server');
+      vi.doUnmock('@modelcontextprotocol/sdk/server/stdio.js');
+      vi.resetModules();
+      exitSpy.mockRestore();
     });
   });
 });

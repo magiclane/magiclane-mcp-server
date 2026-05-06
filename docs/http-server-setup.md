@@ -41,6 +41,7 @@ docker build -t magiclane-mcp-server .
 
 | Variable            | Default     | Description                          |
 | ------------------- | ----------- | ------------------------------------ |
+| `MAGICLANE_API_KEY` | -           | Your Magic Lane API key (required)   |
 | `MCP_PORT`          | `3000`      | HTTP server port                     |
 | `MCP_HOST`          | `127.0.0.1` | HTTP server bind address             |
 | `ALLOWED_ORIGINS`   | `*`         | Comma-separated allowed CORS origins |
@@ -403,6 +404,44 @@ curl -X POST http://localhost:3000/mcp \
   }'
 ```
 
+### Interactive Map
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -H "magiclane-api-key: your_api_key" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "magiclane-interactive_map",
+      "arguments": {
+        "display_type": "routing",
+        "parameters": {
+          "origin": {
+            "location": {
+              "text": "Amsterdam Centraal",
+              "target": "addresses",
+              "reference_location": { "location_text": "Amsterdam, Netherlands" }
+            }
+          },
+          "destination": {
+            "location": {
+              "text": "Brussels Central",
+              "target": "addresses",
+              "reference_location": { "location_text": "Brussels, Belgium" }
+            }
+          },
+          "transport": "car",
+          "type": "fastest"
+        }
+      }
+    }
+  }'
+```
+
 ### Prometheus Metrics
 
 ```bash
@@ -545,15 +584,16 @@ console.log(route);
 
 ## Available Tools
 
-|               Tool               |                    Description                     |                          Key Parameters                           |
-| :------------------------------: | :------------------------------------------------: | :---------------------------------------------------------------: |
-|   `magiclane-location_search`    |     Search for locations, addresses, and POIs      |              `text`, `target`, `reference_location`               |
-|    `magiclane-route_planner`     |     Plan routes with multiple transport modes      |      `origin.location`, `destination.location`, `transport`       |
-|  `magiclane-static_map_render`   |   Generate visual map images of routes and areas   |           `render_type`, `parameters`, `output_format`            |
-|      `magiclane-round_trip`      | Create circular routes starting/ending at one spot |        `departure.location`, `range`, `transport`, `type`         |
-| `magiclane-isochrone_calculator` |   Calculate reachable areas by time or distance    |            `departure.location`, `ranges`, `transport`            |
-|   `magiclane-reverse_geocode`    |          Convert coordinates to addresses          |                   `point` (longitude/latitude)                    |
-|   `magiclane-geofence_manager`   |    Manage geofences for location-based services    | `operation` (create/read/update/delete/check_point), `parameters` |
+|               Tool               |                        Description                         |                          Key Parameters                           |
+| :------------------------------: | :--------------------------------------------------------: | :---------------------------------------------------------------: |
+|   `magiclane-location_search`    |         Search for locations, addresses, and POIs          |              `text`, `target`, `reference_location`               |
+|    `magiclane-route_planner`     |         Plan routes with multiple transport modes          |      `origin.location`, `destination.location`, `transport`       |
+|  `magiclane-static_map_render`   |       Generate visual map images of routes and areas       |           `render_type`, `parameters`, `output_format`            |
+|      `magiclane-round_trip`      |     Create circular routes starting/ending at one spot     |        `departure.location`, `range`, `transport`, `type`         |
+| `magiclane-isochrone_calculator` |       Calculate reachable areas by time or distance        |            `departure.location`, `ranges`, `transport`            |
+|   `magiclane-reverse_geocode`    |              Convert coordinates to addresses              |                   `point` (longitude/latitude)                    |
+|   `magiclane-geofence_manager`   |        Manage geofences for location-based services        | `operation` (create/read/update/delete/check_point), `parameters` |
+|   `magiclane-interactive_map`    | Display an interactive vector tile map in the conversation |               `display_type`, `zoom`, `parameters`                |
 
 For detailed tool parameters, see the [main README](../README.md#available-tools).
 

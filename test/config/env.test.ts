@@ -66,7 +66,15 @@ describe('validateApiKeyExpiration', () => {
 
     validateApiKeyExpiration(soonToken);
 
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expires in'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expires in 3 days'));
+  });
+
+  it('should use singular "day" when exactly 1 day remains', () => {
+    const oneDayToken = buildJwt({ exp: Math.floor(Date.now() / 1000) + 1 * 86400 });
+
+    validateApiKeyExpiration(oneDayToken);
+
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('expires in 1 day '));
   });
 
   it('should not warn or throw if the API key expires in more than 7 days', () => {

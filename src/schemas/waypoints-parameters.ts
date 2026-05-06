@@ -143,6 +143,8 @@ export interface Contact {
 export interface WaypointResponse {
   /** Location coordinates [longitude, latitude] */
   coordinates: [number, number];
+  /** Place entrance coordinates [longitude, latitude] */
+  entrance?: [number, number];
   /** Location name */
   name: string;
   /** Native location name */

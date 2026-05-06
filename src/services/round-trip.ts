@@ -7,13 +7,18 @@ import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { getCoordinateLocation } from './search.js';
+import { getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { buildRouteInstructionsSummary } from './routing.js';
 import { GeometryFormat } from '../types/enums.js';
 import { API_ENDPOINTS } from '../config/constants.js';
-import type { RouteResponse, RoutingAPIResponse, RoutingResponse } from '../schemas/routing-parameters.js';
-import type { Coordinates } from '../schemas/waypoints-parameters.js';
+import type {
+  RouteResponse,
+  RoutingAPIResponse,
+  RoutingResponse,
+  RoutingResult,
+} from '../schemas/routing-parameters.js';
+import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 
 /** API request payload structure for round-trip routing */
 interface RoundTripPayload {
@@ -74,14 +79,14 @@ function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coord
  */
 export async function getRoundTripApiResponse(
   roundTripParams: RoundTripParameters
-): Promise<RouteResponse | ErrorResponse> {
-  const waypoints: Coordinates | ErrorResponse = await getCoordinateLocation(roundTripParams.departure);
+): Promise<RoutingResult | ErrorResponse> {
+  const waypoints: WaypointResponse | ErrorResponse = await getLocation(roundTripParams.departure);
 
   if (isErrorResponse(waypoints)) {
     return wrapError('Unable to resolve departure location for round-trip route.', waypoints);
   }
 
-  const payload = buildRoundTripPayload(roundTripParams, waypoints);
+  const payload = buildRoundTripPayload(roundTripParams, waypoints.coordinates);
   const routingResult = await fetchApiResponse<RoutingAPIResponse>(API_ENDPOINTS.ROUTING, payload);
   if (isErrorResponse(routingResult)) {
     return routingResult;
@@ -92,7 +97,7 @@ export async function getRoundTripApiResponse(
     return createErrorResponse('Unable to compute round trip route using these input parameters.', 404);
   }
 
-  return routesResult[0];
+  return { route: routesResult[0], waypoints: [waypoints] };
 }
 
 /**
@@ -108,14 +113,12 @@ export async function getRoundTripApiResponse(
 export async function getRoundTripDetails(
   roundTripParams: RoundTripParameters
 ): Promise<RoutingResponse | ErrorResponse> {
-  const routesResult: RouteResponse | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
+  const routesResult: RoutingResult | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
   if (isErrorResponse(routesResult)) {
     return routesResult;
   }
 
-  const waypointsCoordinates: Coordinates[] =
-    routesResult.points?.coordinates?.map((coord: Coordinates) => [coord[0], coord[1]]) || [];
-  return buildRouteInstructionsSummary(routesResult, waypointsCoordinates);
+  return buildRouteInstructionsSummary(routesResult.route, routesResult.waypoints);
 }
 
 /**
@@ -131,16 +134,16 @@ export async function getRoundTripDetails(
 export async function getRoundTripCoordinates(
   roundTripParams: RoundTripParameters
 ): Promise<[number, number][] | ErrorResponse> {
-  const routesResult: RouteResponse | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
+  const routesResult: RoutingResult | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
   if (isErrorResponse(routesResult)) {
     return routesResult;
   }
 
-  if (!routesResult.points?.coordinates) {
+  if (!routesResult.route.points?.coordinates) {
     return createErrorResponse('Round trip coordinates are not available.', 500);
   }
 
-  return routesResult.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
+  return routesResult.route.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
 }
 
 /**

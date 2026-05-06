@@ -15,6 +15,7 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 - **Round Trip Planning**: Generate circular routes starting and ending at the same location
 - **Geofence Management**: Create and manage geographic boundaries for asset monitoring and location-based services
 - **Renderer Visualization**: Generate visual map images of calculated routes, isochrones, and static maps
+- **Interactive Map**: Display live vector-tile maps with route, isochrone, round trip, and search result overlays directly inside the conversation
 
 ### Tech Stack & Dependencies
 
@@ -35,12 +36,13 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |   |-- config/                     # Configuration management
 |   |   +-- env.ts                  # Environment variables validation (Zod)
 |   |-- tools/                      # MCP tool implementations
-|   |   |-- BaseTool.ts             # Abstract base class for all tools
-|   |   |-- *Tool.ts                # Individual Class implementation for each tool
+|   |   |-- base-tool.ts            # Abstract base class for all tools
+|   |   |-- *-tool.ts               # Individual class implementation for each tool
 │   ├-- schemas/                    # Request validation schemas
 │   │   +-- *-parameters.ts         # Individual schema parameters for each service tool
 │   ├-- services/                   # Business logic layer
 │   │   ├-- geofence.ts             # Geofence management operations
+│   │   ├-- interactive-map.ts      # Interactive map overlay resolution
 │   │   ├-- isochrone.ts            # Accessibility analysis
 │   │   ├-- reverse-geocode.ts      # Geocoding reverse functionality
 │   │   ├-- round-trip.ts           # Circular route generation
@@ -62,23 +64,7 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |   |-- services/                   # Service tests
 |   |-- tools/                      # Tool tests
 |   +-- utils/                      # Utility tests
-|-- dist/                           # Rollup bundled output (ESM)
-|-- build/                          # TypeScript compiled output
-|-- coverage/                       # Test coverage reports
-|-- package.json                    # Project configuration and dependencies
-|-- tsconfig.json                   # TypeScript compiler configuration
-+-- vitest.config.ts                # Vitest test configuration
-```
-
-```
-|-- test/                           # Vitest test suite
-|   |-- tools/                      # Tool tests
-|   |-- services/                   # Service tests
-|   |-- schemas/                    # Schema validation tests
-|   |-- utils/                      # Utility tests
-|   +-- integration/                # Integration tests
-|-- dist/                           # Rollup bundled output (ESM)
-|-- build/                          # TypeScript compiled output
+|-- dist/                           # Build output (ESM bundles + type declarations)
 |-- coverage/                       # Test coverage reports
 |-- package.json                    # Project configuration and dependencies
 |-- tsconfig.json                   # TypeScript compiler configuration
@@ -215,7 +201,7 @@ npm run type-check
 The MagicLane MCP Server follows a modular architecture with clear separation between:
 
 - **MCP Server Class**: Handles tool registration and request routing
-- **Tool Layer**: Abstract BaseTool class extended by 4 concrete tool implementations
+- **Tool Layer**: Abstract BaseTool class extended by concrete tools implementations
 - **Service Layer**: Business logic for geospatial operations (search, routing, isochrone)
 - **Schema Layer**: Zod validation schemas for type safety and input validation
 - **Utility Layer**: HTTP pipeline (auth, retry, logging), logger, and shared functionality
@@ -238,8 +224,10 @@ export class MapServer {
     new RoutePlannerTool(),
     new RoundTripTool(),
     new IsochroneTool(),
-    new LocationSearchTool(),
     new ReverseGeocodeTool(),
+    new GeofenceTool(),
+    new LocationSearchTool(),
+    new InteractiveMapTool(),
   ];
 
   constructor() {
@@ -336,7 +324,7 @@ export abstract class BaseTool<TSchema extends z.ZodTypeAny> {
 }
 ```
 
-#### 2. Tool Implementation Pattern
+#### 3. Tool Implementation Pattern
 
 ```typescript
 /**
@@ -355,7 +343,7 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
 }
 ```
 
-#### 3. Schema Validation with Zod
+#### 4. Schema Validation with Zod
 
 All inputs use Zod schemas for both compile-time types and runtime validation:
 

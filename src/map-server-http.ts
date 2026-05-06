@@ -15,6 +15,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 
 import { logger } from './utils/logger.js';
+import { config } from './config/env.js';
 import { VERSION, NAME } from './version.js';
 import { IsochroneTool } from './tools/isochrone-tool.js';
 import { LocationSearchTool } from './tools/location-search-tool.js';
@@ -23,10 +24,9 @@ import { ReverseGeocodeTool } from './tools/reverse-geocode-tool.js';
 import { RoundTripTool } from './tools/round-trip-tool.js';
 import { RoutePlannerTool } from './tools/route-planner-tool.js';
 import { GeofenceTool } from './tools/geofence-tool.js';
+import { InteractiveMapTool } from './tools/interactive-map-tool.js';
 
 // Constants
-const HTTP_TIMEOUT_SECONDS = parseInt(process.env.HTTP_TIMEOUT_SECONDS || '30', 10);
-
 const CONSTANTS = {
   HTTP: {
     MAX_REQUEST_SIZE: 1024 * 1024, // 1MB
@@ -42,6 +42,14 @@ const CONSTANTS = {
 };
 
 const REQUIRED_HEADER = 'magiclane-api-key';
+
+/**
+ * Augmented Express Request with MCP-specific fields attached by middleware.
+ */
+interface MlRequest extends Request {
+  mcpRequestId?: string;
+  mcpApiKey?: string;
+}
 
 // Metrics Types
 interface Metrics {
@@ -98,14 +106,14 @@ export class MapHTTPServer {
     new LocationSearchTool(),
     new ReverseGeocodeTool(),
     new GeofenceTool(),
+    new InteractiveMapTool(),
   ];
 
   private config: ServerConfig;
 
   constructor(port: number = 3000, host: string = '127.0.0.1') {
     // Parse configuration from environment
-    const allowedOriginsEnv = process.env.ALLOWED_ORIGINS || '';
-    const allowedOrigins = allowedOriginsEnv
+    const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
       .split(',')
       .map((o) => o.trim())
       .filter((o) => o.length > 0);
@@ -121,7 +129,10 @@ export class MapHTTPServer {
     this.setupApp();
   }
 
-  // Create fresh MCP server instance with tools registered
+  /**
+   * Creates a fresh MCP server instance with all tools registered.
+   * Called once per request in stateless mode.
+   */
   private createMcpServer(): McpServer {
     const server = new McpServer(
       {
@@ -143,9 +154,12 @@ export class MapHTTPServer {
     return server;
   }
 
-  // Validate security configuration at startup
+  /**
+   * Validates and logs security-relevant configuration at startup.
+   * Warns when CORS is set to wildcard or the server is bound to a non-local interface.
+   */
   private validateSecurityConfig(): void {
-    logger.info(`HTTP timeout: ${HTTP_TIMEOUT_SECONDS} seconds`);
+    logger.info(`HTTP timeout: ${config.HTTP_TIMEOUT_SECONDS} seconds`);
 
     if (this.config.corsOrigin === '*') {
       logger.warn('CORS origin is set to wildcard (*). Restrict this in production.');
@@ -162,14 +176,20 @@ export class MapHTTPServer {
     logger.info(`Rate limit: ${this.config.rateLimitMax} requests per ${this.config.rateLimitWindow}ms`);
   }
 
-  // Extract API key from header
+  /**
+   * Extracts the API key from the `magiclane-api-key` request header.
+   * Returns null when the header is missing or contains multiple values.
+   */
   private extractApiKey(req: Request): string | null {
     const headerValue = req.header(REQUIRED_HEADER);
     if (Array.isArray(headerValue) || !headerValue) return null;
     return headerValue.trim();
   }
 
-  // Mask sensitive parameters for logging
+  /**
+   * Returns a deep copy of the request body with sensitive fields replaced
+   * by `***MASKED***` so they are safe to write to logs.
+   */
   private maskSensitiveParams(body: unknown): unknown {
     if (!body || typeof body !== 'object') return body;
     const copy = JSON.parse(JSON.stringify(body));
@@ -180,10 +200,16 @@ export class MapHTTPServer {
     return copy;
   }
 
-  // Core MCP request handler - creates new instance per request
+  /**
+   * Core MCP request handler.
+   *
+   * Creates a fresh {@link McpServer} and {@link StreamableHTTPServerTransport} per
+   * request (stateless mode), connects them, delegates to the transport, and
+   * guarantees cleanup via a `res.once('close')` listener.
+   */
   private async handleMcpRequest(req: Request, res: Response): Promise<void> {
     const startTime = Date.now();
-    const requestId = (req as Request & { mcpRequestId?: string }).mcpRequestId || randomUUID();
+    const requestId = (req as MlRequest).mcpRequestId || randomUUID();
 
     // Connection optimization hints
     res.setHeader('Connection', 'keep-alive');
@@ -243,7 +269,10 @@ export class MapHTTPServer {
     }
   }
 
-  // Setup Express app with middleware and routes
+  /**
+   * Configures the Express application with all middleware and route handlers.
+   * Called once from the constructor.
+   */
   private setupApp(): void {
     this.validateSecurityConfig();
 
@@ -344,7 +373,7 @@ export class MapHTTPServer {
     // Request Logging
     this.app.use((req: Request, _res: Response, next: NextFunction) => {
       const requestId = randomUUID();
-      (req as Request & { mcpRequestId?: string }).mcpRequestId = requestId;
+      (req as MlRequest).mcpRequestId = requestId;
 
       logger.debug(`[${requestId}] ${req.method} ${req.path} - UA: ${req.headers['user-agent']} IP: ${req.ip}`);
 
@@ -361,7 +390,7 @@ export class MapHTTPServer {
       const apiKey = this.extractApiKey(req);
 
       if (!apiKey) {
-        logger.warn(`[${(req as Request & { mcpRequestId?: string }).mcpRequestId}] Unauthorized: missing API key`);
+        logger.warn(`[${(req as MlRequest).mcpRequestId}] Unauthorized: missing API key`);
         res.status(StatusCodes.UNAUTHORIZED).json({
           jsonrpc: '2.0',
           error: {
@@ -373,15 +402,15 @@ export class MapHTTPServer {
         return;
       }
 
-      (req as Request & { mcpApiKey?: string }).mcpApiKey = apiKey;
+      (req as MlRequest).mcpApiKey = apiKey;
       next();
     });
 
     // MCP Endpoint - POST only
     this.app.post('/mcp', async (req: Request, res: Response) => {
-      const rid = (req as Request & { mcpRequestId?: string }).mcpRequestId;
+      const requestId = (req as MlRequest).mcpRequestId;
       const bodyMasked = this.maskSensitiveParams(req.body);
-      logger.info(`[${rid}] /mcp POST ${JSON.stringify(bodyMasked)}`);
+      logger.info(`[${requestId}] /mcp POST ${JSON.stringify(bodyMasked)}`);
 
       if (!req.is('application/json')) {
         res.status(StatusCodes.BAD_REQUEST).json({
@@ -480,7 +509,10 @@ ${toolMetricsText}`);
     });
   }
 
-  // Start the MCP HTTP server
+  /**
+   * Starts the HTTP server and begins accepting connections.
+   * Logs all registered tool names and the listen address on startup.
+   */
   async start(): Promise<void> {
     for (const tool of this.tools) {
       logger.info(`Tool available: ${tool.name}`);
@@ -501,7 +533,13 @@ ${toolMetricsText}`);
     });
   }
 
-  // Gracefully shutdown the server
+  /**
+   * Gracefully shuts down the HTTP server.
+   *
+   * Stops accepting new connections and waits for in-flight requests to finish,
+   * up to {@link CONSTANTS.SHUTDOWN_TIMEOUT_MS}. Calls `process.exit(1)` on timeout
+   * or error.
+   */
   async shutdown(): Promise<void> {
     logger.info('Graceful shutdown initiated');
 
@@ -530,12 +568,18 @@ ${toolMetricsText}`);
     }
   }
 
-  // Get Express app instance
+  /**
+   * Returns the underlying Express application instance.
+   * Intended for testing and advanced middleware injection.
+   */
   getApp(): express.Application {
     return this.app;
   }
 
-  // Get HTTP server instance
+  /**
+   * Returns the underlying `http.Server` instance, or null before `start()` is called.
+   * Intended for testing scenarios that need direct socket access.
+   */
   getHTTPServer(): ReturnType<typeof this.app.listen> | null {
     return this.httpServer;
   }
@@ -546,14 +590,16 @@ export { metrics, recordToolExecution, percentile };
 
 // Main Entry Point
 
-// Log startup configuration
+/**
+ * Logs startup configuration details before the server begins accepting requests.
+ */
 function logStartupConfig(): void {
   logger.info('Authentication: magiclane-api-key header required');
-  logger.info(`HTTP timeout: ${HTTP_TIMEOUT_SECONDS} seconds`);
+  logger.info(`HTTP timeout: ${config.HTTP_TIMEOUT_SECONDS} seconds`);
 }
 
 // Main server startup
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   logStartupConfig();
 
   const port = parseInt(process.env.MCP_PORT || process.env.MCP_HTTP_PORT || '3000', 10);

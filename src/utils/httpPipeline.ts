@@ -76,9 +76,10 @@ export interface HttpPolicy {
  */
 export class AuthPolicy implements HttpPolicy {
   readonly name = 'AuthPolicy';
+  private apiKey: string;
 
-  constructor(private apiKey?: string) {
-    this.apiKey = apiKey || config.MAGICLANE_API_KEY;
+  constructor(apiKey?: string) {
+    this.apiKey = apiKey ?? config.MAGICLANE_API_KEY;
   }
 
   async onRequest(context: RequestContext): Promise<AxiosRequestConfig> {

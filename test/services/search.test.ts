@@ -8,6 +8,7 @@ import {
   getSearchContent,
   getFirstSearchResult,
   getCoordinateLocation,
+  getLocation,
   searchCityByName,
 } from '../../src/services/search.js';
 import type { SearchParameters } from '../../src/schemas/search-parameters.js';
@@ -517,6 +518,269 @@ describe('Search Service', () => {
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain("No results found for 'TestCity' location");
       expect((result as any).status_code).toBe(404);
+    });
+
+    it('should return error when API itself errors in searchCityByName', async () => {
+      mockApiResponse = { error: 'Search API unavailable', status_code: 503 };
+
+      const result = await searchCityByName('Tokyo');
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toBe('Search API unavailable');
+      expect((result as any).status_code).toBe(503);
+    });
+  });
+
+  describe('getFirstSearchResult – cached coordinates', () => {
+    it('should use cached coordinates instead of re-fetching', async () => {
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Restaurant Bistro',
+            coordinates: [2.35, 48.86],
+            description: 'Restaurant',
+          },
+        ],
+      };
+
+      const cache: Record<string, [number, number]> = {
+        Paris: [2.3522, 48.8566],
+      };
+
+      const searchParams: SearchParameters = {
+        text: 'bistro',
+        reference_location: { location_text: 'Paris' },
+        target: 'addresses',
+        locale: 'en',
+        limit: 5,
+      };
+
+      const result = await getFirstSearchResult(searchParams, cache);
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        // Coordinates should have been resolved from cache without an extra API call
+        expect(result.name).toBe('Restaurant Bistro');
+      }
+    });
+  });
+
+  describe('getFirstSearchResult – POI target clears location_text', () => {
+    it('should clear location_text for POI searches and succeed', async () => {
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Gas Station',
+            coordinates: [2.36, 48.87],
+            description: 'Petrol',
+          },
+        ],
+      };
+
+      const searchParams: SearchParameters = {
+        text: 'gas station',
+        reference_location: {
+          coordinates: { longitude: 2.3522, latitude: 48.8566 },
+          location_text: 'Paris',
+        },
+        target: 'pois',
+        poi_categories: ['gas_stations'],
+        locale: 'en',
+        limit: 5,
+      };
+
+      const result = await getFirstSearchResult(searchParams, {});
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.name).toBe('Gas Station');
+      }
+    });
+  });
+
+  describe('getCoordinateLocation – location text success path', () => {
+    it('should resolve coordinates from location text when search succeeds', async () => {
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Paris',
+            coordinates: [2.3522, 48.8566],
+            description: 'Cities/District/Community',
+          },
+        ],
+      };
+
+      const waypointParams = {
+        location: {
+          text: 'Paris',
+          target: 'cities' as const,
+          reference_location: { location_text: 'France' },
+          locale: 'en',
+          limit: 5,
+        },
+      };
+
+      const result = await getCoordinateLocation(waypointParams);
+
+      expect(result).not.toHaveProperty('error');
+      expect(result).toBeInstanceOf(Array);
+      expect((result as [number, number])[0]).toBe(2.3522);
+      expect((result as [number, number])[1]).toBe(48.8566);
+    });
+  });
+
+  describe('getLocation', () => {
+    it('should resolve WaypointResponse via reverse geocode when coordinates provided', async () => {
+      // getReverseGeocodeContent will call fetchApiResponse
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Rue de Rivoli',
+            coordinates: [2.3522, 48.8566],
+            address: { street_name: 'Rue de Rivoli', city: 'Paris', country: 'France' },
+          },
+        ],
+      };
+
+      const waypointParams = {
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
+      };
+
+      const result = await getLocation(waypointParams);
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.coordinates).toBeDefined();
+      }
+    });
+
+    it('should return error when reverse geocode fails for coordinates', async () => {
+      mockApiResponse = { error: 'Reverse geocode failed', status_code: 500 };
+
+      const waypointParams = {
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
+      };
+
+      const result = await getLocation(waypointParams);
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('Unable to resolve address for coordinates');
+    });
+
+    it('should resolve WaypointResponse via search when location text provided', async () => {
+      mockApiResponse = {
+        results: [
+          {
+            name: 'Eiffel Tower',
+            coordinates: [2.2945, 48.8584],
+            description: 'Monument',
+          },
+        ],
+      };
+
+      const waypointParams = {
+        location: {
+          text: 'Eiffel Tower',
+          target: 'addresses' as const,
+          reference_location: { location_text: 'Paris' },
+          locale: 'en',
+          limit: 5,
+        },
+      };
+
+      const result = await getLocation(waypointParams);
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.name).toBe('Eiffel Tower');
+        expect(result.coordinates).toEqual([2.2945, 48.8584]);
+      }
+    });
+
+    it('should return error when search fails for location text', async () => {
+      mockApiResponse = { results: [] };
+
+      const waypointParams = {
+        location: {
+          text: 'Nonexistent Place XYZ',
+          target: 'addresses' as const,
+          reference_location: { location_text: 'Nowhere' },
+          locale: 'en',
+          limit: 5,
+        },
+      };
+
+      const result = await getLocation(waypointParams);
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toContain('Unable to resolve location');
+    });
+
+    it('should return 400 error when neither coordinates nor location text provided', async () => {
+      const waypointParams = {};
+
+      const result = await getLocation(waypointParams as any);
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).status_code).toBe(400);
+      expect((result as any).error).toContain('Location must specify either coordinates');
+    });
+  });
+
+  describe('getSearchContent – null results fallback', () => {
+    it('should return 404 error when API response has null results in getSearchContent', async () => {
+      mockApiResponse = { results: null };
+
+      const searchParams: SearchParameters = {
+        text: 'GhostTown',
+        reference_location: { location_text: 'Nowhere' },
+        target: 'cities',
+        locale: 'en',
+        limit: 5,
+      };
+
+      const result = await getSearchContent(searchParams);
+
+      expect(result).toHaveProperty('error');
+      expect((result as ErrorResponse).error).toContain("No results found for 'GhostTown' location.");
+      expect((result as ErrorResponse).status_code).toBe(404);
+    });
+
+    it('should return 404 error when API response has undefined results in getSearchContent', async () => {
+      mockApiResponse = {};
+
+      const searchParams: SearchParameters = {
+        text: 'GhostTown',
+        reference_location: { location_text: 'Nowhere' },
+        target: 'cities',
+        locale: 'en',
+        limit: 5,
+      };
+
+      const result = await getSearchContent(searchParams);
+
+      expect(result).toHaveProperty('error');
+      expect((result as ErrorResponse).error).toContain("No results found for 'GhostTown' location.");
+      expect((result as ErrorResponse).status_code).toBe(404);
+    });
+  });
+
+  describe('getFirstSearchResult – API error return', () => {
+    it('should return error when the search API itself errors inside getFirstSearchResult', async () => {
+      mockApiResponse = { error: 'Search API unavailable', status_code: 500 };
+
+      const searchParams: SearchParameters = {
+        text: 'Rome',
+        reference_location: { location_text: 'Italy' },
+        target: 'cities',
+        locale: 'en',
+        limit: 5,
+      };
+
+      const result = await getFirstSearchResult(searchParams, {});
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).status_code).toBe(500);
     });
   });
 });

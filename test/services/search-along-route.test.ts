@@ -558,4 +558,72 @@ describe('Search Along Route Service', () => {
       expect(result[0].distance).toBeUndefined();
     }
   });
+
+  it('should use empty categories array when poi_categories is undefined', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (_url, payload: any) => {
+      // Verify the categories field defaults to [] when poi_categories is not provided
+      expect(payload.categories).toEqual([]);
+      return mockSearchResponse;
+    });
+
+    const stopParameters: StopRoutingParameters[] = [
+      {
+        waypoint: {
+          location: {
+            text: 'cafe',
+            target: 'addresses',
+            reference_location: { location_text: 'Paris' },
+            // poi_categories intentionally omitted → triggers the ?? [] fallback
+            locale: 'en',
+            limit: 5,
+          },
+        },
+        location_preference: 'no matter',
+        max_deviation: 500,
+        is_mandatory: true,
+      },
+    ];
+
+    const result = await getStopsAlongRouteSearch(stopParameters, mockRoutePolyline, mockWaypoints);
+
+    expect(result).toBeDefined();
+    if (!('error' in result)) {
+      expect(Array.isArray(result)).toBe(true);
+      expect(result.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('should build search text with empty location_text (covers || "" fallback)', async () => {
+    // location_text is undefined → buildSearchAlongRoutePayload uses '' fallback
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockSearchResponse);
+
+    const stopParameters: StopRoutingParameters[] = [
+      {
+        waypoint: {
+          location: {
+            text: 'restaurant',
+            target: 'pois',
+            reference_location: {
+              coordinates: { longitude: 2.3522, latitude: 48.8566 },
+              // location_text intentionally omitted → causes the || '' branch
+            },
+            poi_categories: ['food&drink'],
+            locale: 'en',
+            limit: 5,
+          },
+        },
+        location_preference: 'no matter',
+        max_deviation: 500,
+        is_mandatory: true,
+      },
+    ];
+
+    const result = await getStopsAlongRouteSearch(stopParameters, mockRoutePolyline, mockWaypoints);
+
+    expect(result).toBeDefined();
+    if (!('error' in result)) {
+      expect(Array.isArray(result)).toBe(true);
+      expect(result.length).toBeGreaterThan(0);
+    }
+  });
 });

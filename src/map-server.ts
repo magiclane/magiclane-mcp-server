@@ -15,6 +15,7 @@ import { ReverseGeocodeTool } from './tools/reverse-geocode-tool.js';
 import { RoundTripTool } from './tools/round-trip-tool.js';
 import { RoutePlannerTool } from './tools/route-planner-tool.js';
 import { GeofenceTool } from './tools/geofence-tool.js';
+import { InteractiveMapTool } from './tools/interactive-map-tool.js';
 
 /**
  * Main MCP server implementation.
@@ -34,6 +35,7 @@ export class MapServer {
     new ReverseGeocodeTool(),
     new GeofenceTool(),
     new LocationSearchTool(),
+    new InteractiveMapTool(),
   ];
 
   constructor() {

@@ -57,9 +57,9 @@ describe('RenderParametersSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('should validate static_map render type with corners', () => {
+  it('should validate map_location render type with corners', () => {
     const params = {
-      render_type: 'static_map',
+      render_type: 'map_location',
       output_format: 'image/png',
       parameters: {
         corners: [2.3, 48.8, 2.4, 48.9],
@@ -72,9 +72,9 @@ describe('RenderParametersSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('should validate static_map with around_location', () => {
+  it('should validate map_location with around_location', () => {
     const params = {
-      render_type: 'static_map',
+      render_type: 'map_location',
       output_format: 'image/png',
       parameters: {
         around_location: {
@@ -121,7 +121,7 @@ describe('RenderParametersSchema', () => {
 
   it('should validate with custom width and height for static_map', () => {
     const params = {
-      render_type: 'static_map',
+      render_type: 'map_location',
       output_format: 'image/png',
       parameters: {
         corners: [2.3, 48.8, 2.4, 48.9],

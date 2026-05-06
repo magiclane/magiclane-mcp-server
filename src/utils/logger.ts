@@ -10,6 +10,8 @@
  * Includes timestamp formatting for all log levels: info, error, warn, and debug.
  */
 
+const getTimestamp = (): string => new Date().toISOString();
+
 export const logger = {
   /**
    * Logs an informational message to stderr.
@@ -19,8 +21,7 @@ export const logger = {
    * @param {string} msg - The informational message to log
    */
   info: (msg: string): void => {
-    const timestamp = new Date().toISOString();
-    console.error(`[${timestamp}] [INFO]: ${msg}`);
+    console.error(`[${getTimestamp()}] [INFO]: ${msg}`);
   },
 
   /**
@@ -31,8 +32,7 @@ export const logger = {
    * @param {string} msg - The error message to log
    */
   error: (msg: string): void => {
-    const timestamp = new Date().toISOString();
-    console.error(`[${timestamp}] [ERROR]: ${msg}`);
+    console.error(`[${getTimestamp()}] [ERROR]: ${msg}`);
   },
 
   /**
@@ -44,8 +44,7 @@ export const logger = {
    * @param {string} msg - The warning message to log
    */
   warn: (msg: string): void => {
-    const timestamp = new Date().toISOString();
-    console.error(`[${timestamp}] [WARN]: ${msg}`);
+    console.error(`[${getTimestamp()}] [WARN]: ${msg}`);
   },
 
   /**
@@ -57,7 +56,6 @@ export const logger = {
    * @param {string} msg - The debug message to log
    */
   debug: (msg: string): void => {
-    const timestamp = new Date().toISOString();
-    console.error(`[${timestamp}] [DEBUG]: ${msg}`);
+    console.error(`[${getTimestamp()}] [DEBUG]: ${msg}`);
   },
 };

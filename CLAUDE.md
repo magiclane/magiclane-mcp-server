@@ -31,12 +31,13 @@ npm run clean                  # Remove build directory
 |   |-- config/                     # Configuration management
 |   |   +-- env.ts                  # Environment variables validation (Zod)
 |   |-- tools/                      # MCP tool implementations
-|   |   |-- BaseTool.ts             # Abstract base class for all tools
-|   |   |-- *Tool.ts                # Individual Class implementation for each tool
+|   |   |-- base-tool.ts            # Abstract base class for all tools
+|   |   |-- *-tool.ts               # Individual class implementation for each tool
 │   ├-- schemas/                    # Request validation schemas
 │   │   +-- *-parameters.ts         # Individual schema parameters for each service tool
 │   ├-- services/                   # Business logic layer
 │   │   ├-- geofence.ts             # Geofence management operations
+│   │   ├-- interactive-map.ts      # Interactive map overlay resolution
 │   │   ├-- isochrone.ts            # Accessibility analysis
 │   │   ├-- reverse-geocode.ts      # Geocoding reverse functionality
 │   │   ├-- round-trip.ts           # Circular route generation
@@ -58,8 +59,7 @@ npm run clean                  # Remove build directory
 |   |-- services/                   # Service tests
 |   |-- tools/                      # Tool tests
 |   +-- utils/                      # Utility tests
-|-- dist/                           # Rollup bundled output (ESM)
-|-- build/                          # TypeScript compiled output
+|-- dist/                           # Build output (ESM bundles + type declarations)
 |-- coverage/                       # Test coverage reports
 |-- package.json                    # Project configuration and dependencies
 |-- tsconfig.json                   # TypeScript compiler configuration
@@ -69,8 +69,8 @@ npm run clean                  # Remove build directory
 ## Core Architecture
 
 - **MCP Server**: TypeScript class-based implementation using `@modelcontextprotocol/sdk`
-- **Tool Pattern**: Abstract `BaseTool` class extended by 4 concrete tool implementations
-- **Seven Tools**: location_search, route_planner, round_trip, isochrone_calculator, reverse_geocode, static_map_render and geofence_manager
+- **Tool Pattern**: Abstract `BaseTool` class extended by concrete tool implementations
+- **Eight Tools**: location_search, route_planner, round_trip, isochrone_calculator, reverse_geocode, geofence_manager, static_map_render and interactive_map
 - **Validation**: Zod schemas for runtime type safety and input validation
 - **API Integration**: MagicLane geospatial services via HTTP pipeline (auth, retry, logging)
 - **Testing**: Vitest with comprehensive coverage (tools, services, schemas, utils)
@@ -103,7 +103,7 @@ npm run clean                  # Remove build directory
 ```typescript
 // 1. Extend BaseTool abstract class
 export class ExampleTool extends BaseTool<typeof ExampleParametersSchema> {
-  readonly name = 'magiclane-example_tool';
+  readonly name = 'example_tool';
   readonly description = 'Tool description for Claude';
   readonly schema = ExampleParametersSchema;
 
@@ -137,7 +137,7 @@ export async function getExampleContent(params: ExampleParameters): Promise<Exam
 ## Important Files
 
 - `src/map-server.ts` - Main MCP server class with tool registration
-- `src/tools/BaseTool.ts` - Abstract base class for all tools
+- `src/tools/base-tool.ts` - Abstract base class for all tools
 - `src/tools/*Tool.ts` - Individual tool implementations
 - `src/services/` - Core business logic for each geospatial capability
 - `src/schemas/` - Input validation schemas (critical for type safety)
@@ -167,7 +167,7 @@ export async function getExampleContent(params: ExampleParameters): Promise<Exam
 
 ## Common Gotchas
 
-- **Tool names**: Must include "magiclane-" prefix for MCP registration
+- **Tool names**: Use snake_case identifiers without any prefix (e.g. `location_search`, `interactive_map`); MCP clients namespace them with the server name automatically
 - **Schema exports**: Export both schema and inferred type from schema files
 - **Error responses**: Use `isErrorResponse()` type guard consistently
 - **Async patterns**: All service functions return Promise with error handling

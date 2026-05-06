@@ -22,6 +22,7 @@ export const API_ENDPOINTS = {
     UPDATE_AREA: 'https://api.magiclane.net/api/v1/update_geofence_area',
     DELETE_AREAS: 'https://api.magiclane.net/api/v1/remove_geofence_areas',
   },
+  VECTOR_TILES: 'https://api.magiclane.net/api/v1/tiles',
   FLEET_MANAGEMENT: {
     OPTIMIZE: 'https://api.magiclane.net/api/v1/fleetmanagement/optimize',
     STATUS: 'https://api.magiclane.net/api/v1/fleetmanagement/requests',

@@ -2,6 +2,8 @@
 
 This guide will guide you through configuring the Magic Lane MCP Server with Claude Desktop for seamless geospatial intelligence integration.
 
+![Magic Lane MCP Server Demo via Claude Desktop app](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/claude-demo.gif?raw=true)
+
 ## Prerequisites
 
 Before starting, ensure you have:
@@ -73,7 +75,7 @@ Instead of manually editing the configuration file, you can use Claude Desktop's
 2. **Navigate to Developer section**: Look for "Local MCP servers" in the settings menu
 3. **Click "Edit Config"**: This will open the Claude Desktop configuration file in your default editor
 
-![Local MCP Servers in Claude Desktop App](./images/claude-setup.png)
+![Local MCP Servers in Claude Desktop App](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/claude-setup.png?raw=true)
 
 ### 2. Configure MCP Server
 
@@ -139,7 +141,7 @@ Once Claude Desktop restarts, test the integration:
 2. **Click the "Search and tools" button** (if available in your version)
 3. **Verify MagicLaneServer** appears in the available tools list
 
-![Magic Lane tools in tools menu](./images/claude-tools.png)
+![Magic Lane tools in tools menu](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/claude-tools.png?raw=true)
 
 ## Expected Behavior
 
@@ -150,6 +152,6 @@ When properly configured, you should see:
 - **Route planning**: Optimized routing with multiple transport modes
 - **Round-trip routes**: Circular routes that start and end at the same location
 - **Isochrone analysis**: Reachability maps showing areas accessible within specified time or distance ranges
-- **Reverse geocoding**: Conversion between coordinates to detailed address information
-- **Map visualization**: Generate PNG/JPEG/WebP images of routes, isochrones and static maps
+- **Reverse geocoding**: Conversion of coordinates to detailed address information
+- **Map visualization**: Generate an interactive html box or PNG/JPEG/WebP images of routes, isochrones and static maps
 - **Error handling**: Meaningful error messages with HTTP status codes if API issues occur

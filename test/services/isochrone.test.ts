@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { getIsochroneContent, getIsochroneFrame } from '../../src/services/isochrone.js';
 import type { IsochroneParameters, IsochroneResponse } from '../../src/schemas/isochrone-parameters.js';
 import * as requests from '../../src/utils/requests.js';
+import * as search from '../../src/services/search.js';
 
 // Mock the requests module
 const originalFetchApiResponse = requests.fetchApiResponse;
@@ -19,9 +20,19 @@ vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, pa
   return originalFetchApiResponse(url, payload);
 });
 
+// Mock search service so coordinate/text departure resolution never hits real APIs
+vi.spyOn(search, 'getLocation').mockResolvedValue({
+  name: 'Test Location',
+  coordinates: [2.3522, 48.8566],
+} as any);
+
 describe('Isochrone Service', () => {
   beforeEach(() => {
     mockApiResponse = null;
+    vi.mocked(search.getLocation).mockResolvedValue({
+      name: 'Test Location',
+      coordinates: [2.3522, 48.8566],
+    } as any);
   });
 
   afterAll(() => {
@@ -349,11 +360,16 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toContain('Unable to compute isochrone using these input parameters');
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters.');
     expect((result as any).status_code).toBe(404);
   });
 
   it('should handle departure location not specified (no coordinates or text)', async () => {
+    vi.mocked(search.getLocation).mockResolvedValueOnce({
+      error: 'Location text is empty',
+      status_code: 400,
+    } as any);
+
     const parameters: IsochroneParameters = {
       transport: 'car',
       type: 'fastest',
@@ -374,7 +390,7 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toContain('Location must specify either coordinates');
+    expect((result as any).error).toBe('Location text is empty');
     expect((result as any).status_code).toBe(400);
   });
 
@@ -395,7 +411,7 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toContain('Unable to compute isochrone using these input parameters');
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters.');
     expect((result as any).status_code).toBe(404);
   });
 
@@ -424,7 +440,7 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toBe("Unable to resolve location: No results found for 'Paris' location.");
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters.');
     expect((result as any).status_code).toBe(404);
   });
 
@@ -445,7 +461,7 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters');
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters.');
     expect((result as any).status_code).toBe(404);
   });
 
@@ -466,7 +482,7 @@ describe('Isochrone Service', () => {
     const result = await getIsochroneContent(parameters);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters');
+    expect((result as any).error).toBe('Unable to compute isochrone using these input parameters.');
     expect((result as any).status_code).toBe(404);
   });
 

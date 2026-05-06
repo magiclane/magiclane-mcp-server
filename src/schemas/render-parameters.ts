@@ -78,7 +78,7 @@ export const SimpleMapParametersSchema = z.object({
  * - routing: Renders calculated route paths on a map
  * - isochrone: Renders reachability polygons/areas
  * - round_trip: Renders circular/loop routes
- * - simple_map: Renders static map views with markers, bounding boxes, or location-based areas
+ * - map_location: Renders static map views with markers, bounding boxes, or location-based areas'
  */
 export const RenderParametersSchema = z.object({
   render_type: RenderType.describe(
@@ -86,7 +86,7 @@ export const RenderParametersSchema = z.object({
     - "routing": Visualize a calculated driving/walking/cycling route between waypoints (requires RoutingParametersSchema) \n\
     - "isochrone": Show reachability/accessibility areas from a starting point within time/distance limits (requires IsochroneParametersSchema) \n\
     - "round_trip": Display a circular route that starts and ends at the same location (requires RoundTripParametersSchema) \n\
-    - "static_map": Render a basic map view of a specific area using bounding box corners or centered on a location (requires SimpleMapParametersSchema)'
+    - "map_location": Render a basic map view of a specific area using bounding box corners or centered on a location (requires SimpleMapParametersSchema)'
   ),
 
   output_format: RenderFormat.describe(

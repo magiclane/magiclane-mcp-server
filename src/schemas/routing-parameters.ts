@@ -137,6 +137,8 @@ export interface RouteResponse {
   distance: number;
   /** Total route travel time in seconds */
   time: number;
+  /** Bounding box [min_longitude, min_latitude, max_longitude, max_latitude] */
+  bbox: number[];
   /** Route geometry and coordinate information, containing the spatial path data and optional navigation points */
   points: Points;
   /** Turn-by-turn navigation instructions, providing detailed route guidance */

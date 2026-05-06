@@ -22,7 +22,7 @@ import type { GeometryFormat } from '../types/enums.js';
 import type { z } from 'zod';
 
 /** API request payload structure */
-interface RoutingPayload {
+export interface RoutingPayload {
   transport: string;
   type: string;
   waypoints: Coordinates[];
@@ -258,7 +258,7 @@ export function buildRouteInstructionsSummary(
  * @param {RoutingParameters} routingParams - Complete routing parameters
  * @returns {Promise<RoutingResult | ErrorResponse>} Route data with waypoints or error
  */
-async function getRoutingApiResponse(routingParams: RoutingParameters): Promise<RoutingResult | ErrorResponse> {
+export async function getRoutingApiResponse(routingParams: RoutingParameters): Promise<RoutingResult | ErrorResponse> {
   let waypoints: WaypointResponse[] | ErrorResponse = await getWaypoints(routingParams);
   if (isErrorResponse(waypoints)) {
     return waypoints;

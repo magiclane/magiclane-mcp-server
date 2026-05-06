@@ -15,6 +15,7 @@ import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
 import { TargetType } from '../types/enums.js';
 import { API_ENDPOINTS } from '../config/constants.js';
+import { getReverseGeocodeContent } from './reverse-geocode.js';
 
 /** Search API request payload structure */
 interface SearchPayload {
@@ -248,6 +249,49 @@ export async function getCoordinateLocation(
     }
 
     return searchResponse[0].coordinates;
+  }
+
+  return createErrorResponse(
+    'Location must specify either coordinates [longitude, latitude] or location text with reference area.',
+    400
+  );
+}
+
+/**
+ * Resolves waypoint location to geographic coordinates.
+ *
+ * Converts waypoint location parameters to coordinate pairs, handling both direct
+ * coordinate input and location name/address resolution. When location text is provided,
+ * performs search to find the first matching result and extracts its coordinates.
+ * Essential for normalizing location inputs across routing, isochrone, and round-trip operations.
+ *
+ * @param {WaypointLocationParameters} waypointParameters - Waypoint location parameters with coordinates or location text
+ * @returns {Promise<WaypointResponse | ErrorResponse>} Promise resolving to waypoint response or error response
+ */
+export async function getLocation(
+  waypointParameters: WaypointLocationParameters
+): Promise<WaypointResponse | ErrorResponse> {
+  if (waypointParameters.coordinates) {
+    const addressResponse = await getReverseGeocodeContent({
+      coordinates: {
+        longitude: waypointParameters.coordinates.longitude,
+        latitude: waypointParameters.coordinates.latitude,
+      },
+      locale: 'en',
+      limit: 1,
+    });
+    if (isErrorResponse(addressResponse)) {
+      return wrapError('Unable to resolve address for coordinates', addressResponse);
+    }
+    return addressResponse[0];
+  }
+
+  if (waypointParameters.location?.text) {
+    const searchResponse = await getSearchContent(waypointParameters.location);
+    if (isErrorResponse(searchResponse)) {
+      return wrapError('Unable to resolve location', searchResponse);
+    }
+    return searchResponse[0];
   }
 
   return createErrorResponse(

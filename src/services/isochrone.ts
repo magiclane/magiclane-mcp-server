@@ -4,16 +4,16 @@
  */
 
 import type { IsochroneAPIResponse, IsochroneParameters, IsochroneResponse } from '../schemas/isochrone-parameters.js';
-import type { Coordinates } from '../schemas/waypoints-parameters.js';
+import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 import { fetchApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { getCoordinateLocation } from './search.js';
+import { getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { API_ENDPOINTS } from '../config/constants.js';
 
 /** Isochrone API request payload structure */
-interface IsochronePayload {
+export interface IsochronePayload {
   transport: string;
   type: string;
   departure: [number, number];
@@ -59,12 +59,12 @@ function buildIsochronePayload(parameters: IsochroneParameters, waypoints: Coord
 export async function getIsochroneContent(
   isochroneParams: IsochroneParameters
 ): Promise<IsochroneResponse | ErrorResponse> {
-  const waypoints: Coordinates | ErrorResponse = await getCoordinateLocation(isochroneParams.departure);
+  const waypoints: WaypointResponse | ErrorResponse = await getLocation(isochroneParams.departure);
   if (!waypoints || isErrorResponse(waypoints)) {
     return waypoints;
   }
 
-  const payload = buildIsochronePayload(isochroneParams, waypoints);
+  const payload = buildIsochronePayload(isochroneParams, waypoints.coordinates);
   const isochroneResponse = await fetchApiResponse<IsochroneAPIResponse>(API_ENDPOINTS.ISOCHRONE, payload);
   if (isErrorResponse(isochroneResponse)) {
     return wrapError('Isochrone API request failed', isochroneResponse);
@@ -72,9 +72,8 @@ export async function getIsochroneContent(
 
   const routesResult: IsochroneResponse[] = isochroneResponse.routes ?? [];
   if (routesResult.length === 0) {
-    return createErrorResponse('Unable to compute isochrone using these input parameters', 404);
+    return createErrorResponse('Unable to compute isochrone using these input parameters.', 404);
   }
-
   return routesResult[0];
 }
 

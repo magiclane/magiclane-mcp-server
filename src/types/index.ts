@@ -26,15 +26,11 @@ export interface ErrorResponse {
  * @returns {boolean} True if the response is a valid ErrorResponse with non-empty error string
  */
 export function isErrorResponse(response: unknown): response is ErrorResponse {
-  try {
-    return (
-      typeof response === 'object' &&
-      response !== null &&
-      'error' in response &&
-      typeof response.error === 'string' &&
-      response.error.length > 0
-    );
-  } catch {
-    return false;
-  }
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'error' in response &&
+    typeof response.error === 'string' &&
+    response.error.length > 0
+  );
 }

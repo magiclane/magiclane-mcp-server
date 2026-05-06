@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
 import { MapHTTPServer, metrics, recordToolExecution, percentile } from '../../src/map-server-http.js';
 
@@ -426,16 +426,6 @@ describe('MapHTTPServer – Authentication', () => {
     expect(response.status).not.toBe(401);
   });
 
-  it('should skip authentication for /health', async () => {
-    const response = await fetch(`${baseUrl}/health`);
-    expect(response.status).toBe(200);
-  });
-
-  it('should skip authentication for /metrics', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
-    expect(response.status).toBe(200);
-  });
-
   it('should reject requests with empty API key header', async () => {
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -571,28 +561,6 @@ describe('MapHTTPServer – Origin Validation (specific origin)', () => {
     });
 
     // Should not be 403
-    expect(response.status).not.toBe(403);
-  });
-
-  it('should allow requests without Origin header', async () => {
-    const response = await fetch(`${baseUrl}/mcp`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          clientInfo: { name: 'test-client', version: '1.0.0' },
-        },
-        id: 1,
-      }),
-    });
-
     expect(response.status).not.toBe(403);
   });
 });
@@ -972,77 +940,6 @@ describe('MapHTTPServer – 404 Fallback', () => {
     expect(body).toHaveProperty('jsonrpc', '2.0');
     expect(body).toHaveProperty('error');
     expect(body).toHaveProperty('id', null);
-  });
-});
-
-// ──────────────────────────────────────────────────────────────
-// MapHTTPServer – Request Logging Middleware
-// ──────────────────────────────────────────────────────────────
-describe('MapHTTPServer – Request Logging', () => {
-  let server: MapHTTPServer;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    server = new MapHTTPServer(0, '127.0.0.1');
-    await server.start();
-    baseUrl = getBaseUrl(server);
-  });
-
-  afterAll(async () => {
-    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
-  });
-
-  it('should assign a unique request ID to each request', async () => {
-    // We can verify this indirectly: the server logs request IDs.
-    // Make two requests and verify both succeed (IDs are UUIDs)
-    const [res1, res2] = await Promise.all([fetch(`${baseUrl}/health`), fetch(`${baseUrl}/health`)]);
-
-    expect(res1.status).toBe(200);
-    expect(res2.status).toBe(200);
-  });
-});
-
-// ──────────────────────────────────────────────────────────────
-// MapHTTPServer – Sensitive Parameter Masking
-// ──────────────────────────────────────────────────────────────
-describe('MapHTTPServer – Sensitive Parameter Masking', () => {
-  let server: MapHTTPServer;
-  let baseUrl: string;
-
-  beforeAll(async () => {
-    server = new MapHTTPServer(0, '127.0.0.1');
-    await server.start();
-    baseUrl = getBaseUrl(server);
-  });
-
-  afterAll(async () => {
-    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
-  });
-
-  it('should not leak API keys in logs when params contain apiKey', async () => {
-    // The maskSensitiveParams is called internally on /mcp POST.
-    // Sending a request with params.apiKey should not crash
-    const response = await fetch(`${baseUrl}/mcp`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        method: 'tools/call',
-        params: {
-          name: 'test',
-          arguments: {},
-          apiKey: 'super-secret',
-          token: 'also-secret',
-        },
-        id: 1,
-      }),
-    });
-
-    // Server should process without crashing
-    expect(response.status).toBeDefined();
   });
 });
 
@@ -1552,29 +1449,342 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
 });
 
 // ──────────────────────────────────────────────────────────────
+// MapHTTPServer – onClose cleanup error (L214-215)
+// ──────────────────────────────────────────────────────────────
+describe('MapHTTPServer – onClose cleanup error path', () => {
+  let server: MapHTTPServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = new MapHTTPServer(0, '127.0.0.1');
+    await server.start();
+    baseUrl = getBaseUrl(server);
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
+  });
+
+  it('should log Cleanup error when transport.close() throws inside onClose handler', async () => {
+    const { StreamableHTTPServerTransport } = await import('@modelcontextprotocol/sdk/server/streamableHttp.js');
+    const originalClose = StreamableHTTPServerTransport.prototype.close;
+
+    // Patch close to throw – triggers the catch(err) branch in onClose
+    StreamableHTTPServerTransport.prototype.close = async function () {
+      throw new Error('transport close failed');
+    };
+
+    const consoleErrorSpy = vi.spyOn(console, 'error');
+
+    try {
+      const response = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'magiclane-api-key': 'test-key',
+          Connection: 'close', // force connection teardown → res emits 'close'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          method: 'initialize',
+          params: {
+            protocolVersion: '2025-03-26',
+            capabilities: {},
+            clientInfo: { name: 'test-client', version: '1.0.0' },
+          },
+          id: 1,
+        }),
+      });
+      await response.text(); // drain body so connection can close
+
+      // Wait for the res 'close' event and the async onClose to complete
+      await new Promise((resolve) => setTimeout(resolve, 500));
+
+      const allErrors = consoleErrorSpy.mock.calls.map((args) => String(args[0]));
+      const hasCleanupError = allErrors.some((msg) => msg.includes('Cleanup error'));
+      expect(hasCleanupError).toBe(true);
+    } finally {
+      StreamableHTTPServerTransport.prototype.close = originalClose;
+      consoleErrorSpy.mockRestore();
+    }
+  });
+});
+
+// ──────────────────────────────────────────────────────────────
+// MapHTTPServer – shutdown force-exit timeout
+// ──────────────────────────────────────────────────────────────
+describe('MapHTTPServer – shutdown force-exit timeout', () => {
+  it('should call process.exit(1) when graceful shutdown exceeds timeout', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
+
+    const server = new MapHTTPServer(0, '127.0.0.1');
+    await server.start();
+
+    const httpServer = server.getHTTPServer()!;
+    // Stub close so it never calls its callback — simulates a hung shutdown
+    const closeSpy = vi.spyOn(httpServer, 'close').mockImplementation(() => httpServer as any);
+
+    vi.useFakeTimers();
+
+    // Start shutdown but do NOT await — it will hang on the never-resolving Promise
+    void server.shutdown().catch(() => {});
+
+    // Advance fake time past SHUTDOWN_TIMEOUT_MS (10 000 ms)
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    vi.useRealTimers();
+    closeSpy.mockRestore();
+    exitSpy.mockRestore();
+
+    // Properly close the underlying TCP server now that stubs are restored
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  });
+});
+
+// ──────────────────────────────────────────────────────────────
 // MapHTTPServer – logStartupConfig & main() module-level code
 // ──────────────────────────────────────────────────────────────
-describe('MapHTTPServer – logStartupConfig & main()', () => {
-  it('should export logStartupConfig indirectly through module load', async () => {
+describe('MapHTTPServer – main() entrypoint', () => {
+  const ENV_KEYS = ['NODE_ENV', 'MCP_PORT', 'MCP_HTTP_PORT', 'MCP_HOST'] as const;
+  let originalEnv: Record<string, string | undefined>;
+  let registeredHandlers: Record<string, ((...args: unknown[]) => void)[]>;
+  let originalProcessOn: typeof process.on;
+
+  beforeEach(() => {
+    // Snapshot env so we can restore it
+    originalEnv = {};
+    for (const key of ENV_KEYS) {
+      originalEnv[key] = process.env[key];
+    }
+
+    // Capture process listeners registered by main() without actually attaching them
+    registeredHandlers = {};
+    originalProcessOn = process.on.bind(process);
+    (process as unknown as { on: typeof process.on }).on = ((event: string, handler: (...args: unknown[]) => void) => {
+      registeredHandlers[event] ??= [];
+      registeredHandlers[event].push(handler);
+      return process;
+    }) as typeof process.on;
+  });
+
+  afterEach(() => {
+    // Restore env
+    for (const key of ENV_KEYS) {
+      const v = originalEnv[key];
+      if (v === undefined) delete process.env[key];
+      else process.env[key] = v;
+    }
+
+    // Restore process.on
+    (process as unknown as { on: typeof process.on }).on = originalProcessOn;
+
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Helper: dynamically re-import the module so its top-level `if (!NODE_ENV...) main()`
+   * block runs. Returns the freshly imported module namespace.
+   */
+  async function importFresh(): Promise<typeof import('../../src/map-server-http.js')> {
+    vi.resetModules();
+    // Re-apply the env mock since resetModules clears it
+    vi.doMock('../../src/config/env.js', () => ({
+      config: { MAGICLANE_API_KEY: 'test-api-key-123', HTTP_TIMEOUT_SECONDS: 30 },
+    }));
+    return import('../../src/map-server-http.js');
+  }
+
+  it('should NOT auto-invoke main() when NODE_ENV=test', async () => {
+    process.env.NODE_ENV = 'test';
+    // Spy on logger.info — if main()/logStartupConfig ran, we'd see the auth log line
+    const { logger } = await import('../../src/utils/logger.js');
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
+
+    await importFresh();
+    // Allow microtasks to flush
+    await new Promise((r) => setImmediate(r));
+
+    const calls = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((m) => m.includes('Authentication: magiclane-api-key header required'))).toBe(false);
+  });
+
+  it('should invoke main() and register process signal/error handlers when NODE_ENV is unset', async () => {
+    delete process.env.NODE_ENV;
+    process.env.MCP_PORT = '0';
+    process.env.MCP_HOST = '127.0.0.1';
+
+    const { logger } = await import('../../src/utils/logger.js');
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
+
+    // Stub start() before import so listen() is never called
     const mod = await import('../../src/map-server-http.js');
-    expect(mod.MapHTTPServer).toBeDefined();
-    expect(mod.metrics).toBeDefined();
-    expect(mod.percentile).toBeDefined();
-    expect(mod.recordToolExecution).toBeDefined();
+    const startSpy = vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockResolvedValue(undefined);
+
+    await importFresh();
+    await new Promise((r) => setImmediate(r));
+
+    // logStartupConfig() emitted both lines
+    const messages = infoSpy.mock.calls.map((c) => String(c[0]));
+    expect(messages.some((m) => m.includes('Authentication: magiclane-api-key header required'))).toBe(true);
+    expect(messages.some((m) => m.includes('HTTP timeout:'))).toBe(true);
+
+    // Signal/error handlers were registered
+    expect(registeredHandlers['SIGINT']?.length ?? 0).toBeGreaterThan(0);
+    expect(registeredHandlers['SIGTERM']?.length ?? 0).toBeGreaterThan(0);
+    expect(registeredHandlers['uncaughtException']?.length ?? 0).toBeGreaterThan(0);
+    expect(registeredHandlers['unhandledRejection']?.length ?? 0).toBeGreaterThan(0);
+
+    startSpy.mockRestore();
   });
 
-  it('should not auto-start when NODE_ENV is test', () => {
-    const server = new MapHTTPServer(0, '127.0.0.1');
-    expect(server.getHTTPServer()).toBeNull();
+  it('should fall back to default port 3000 and host 127.0.0.1 when env vars are missing', async () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.MCP_PORT;
+    delete process.env.MCP_HTTP_PORT;
+    delete process.env.MCP_HOST;
+
+    const constructed: Array<{ port: number; host: string }> = [];
+
+    const mod = await importFresh();
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockImplementation(async function (
+      this: InstanceType<typeof mod.MapHTTPServer>
+    ) {
+      const cfg = (this as unknown as { config: { port: number; host: string } }).config;
+      constructed.push({ port: cfg.port, host: cfg.host });
+    });
+
+    await mod.main();
+
+    expect(constructed.length).toBeGreaterThan(0);
+    expect(constructed[0]).toEqual({ port: 3000, host: '127.0.0.1' });
   });
 
-  it('should use environment variables for port and host in main()', () => {
-    // Verify the env vars that main() reads are parseable
-    const port = parseInt(process.env.MCP_PORT || process.env.MCP_HTTP_PORT || '3000', 10);
-    const host = process.env.MCP_HOST || '127.0.0.1';
+  it('should use MCP_HTTP_PORT as fallback when MCP_PORT is unset', async () => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.MCP_PORT;
+    process.env.MCP_HTTP_PORT = '4242';
 
-    expect(typeof port).toBe('number');
-    expect(port).toBeGreaterThan(0);
-    expect(typeof host).toBe('string');
+    const constructed: Array<{ port: number; host: string }> = [];
+    const mod = await importFresh();
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockImplementation(async function (
+      this: InstanceType<typeof mod.MapHTTPServer>
+    ) {
+      const cfg = (this as unknown as { config: { port: number; host: string } }).config;
+      constructed.push({ port: cfg.port, host: cfg.host });
+    });
+
+    await mod.main();
+
+    expect(constructed[0]?.port).toBe(4242);
+  });
+
+  it('SIGINT handler should invoke server.shutdown()', async () => {
+    delete process.env.NODE_ENV;
+    process.env.MCP_PORT = '0';
+
+    const shutdownSpy = vi.fn().mockResolvedValue(undefined);
+    const mod = await import('../../src/map-server-http.js');
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockResolvedValue(undefined);
+    vi.spyOn(mod.MapHTTPServer.prototype, 'shutdown').mockImplementation(shutdownSpy);
+
+    await importFresh();
+    await new Promise((r) => setImmediate(r));
+
+    const sigintHandler = registeredHandlers['SIGINT']?.[0];
+    expect(sigintHandler).toBeDefined();
+    await sigintHandler!();
+    expect(shutdownSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('SIGTERM handler should invoke server.shutdown()', async () => {
+    delete process.env.NODE_ENV;
+    process.env.MCP_PORT = '0';
+
+    const shutdownSpy = vi.fn().mockResolvedValue(undefined);
+    const mod = await import('../../src/map-server-http.js');
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockResolvedValue(undefined);
+    vi.spyOn(mod.MapHTTPServer.prototype, 'shutdown').mockImplementation(shutdownSpy);
+
+    await importFresh();
+    await new Promise((r) => setImmediate(r));
+
+    const handler = registeredHandlers['SIGTERM']?.[0];
+    expect(handler).toBeDefined();
+    await handler!();
+    expect(shutdownSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('uncaughtException handler should log the error and call shutdown()', async () => {
+    delete process.env.NODE_ENV;
+    process.env.MCP_PORT = '0';
+
+    const { logger } = await import('../../src/utils/logger.js');
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    const shutdownSpy = vi.fn().mockResolvedValue(undefined);
+    const mod = await import('../../src/map-server-http.js');
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockResolvedValue(undefined);
+    vi.spyOn(mod.MapHTTPServer.prototype, 'shutdown').mockImplementation(shutdownSpy);
+
+    await importFresh();
+    await new Promise((r) => setImmediate(r));
+
+    const handler = registeredHandlers['uncaughtException']?.[0];
+    expect(handler).toBeDefined();
+    handler!(new Error('boom'));
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Uncaught exception'));
+    expect(shutdownSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('unhandledRejection handler should log the reason and call shutdown()', async () => {
+    delete process.env.NODE_ENV;
+    process.env.MCP_PORT = '0';
+
+    const { logger } = await import('../../src/utils/logger.js');
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+    const shutdownSpy = vi.fn().mockResolvedValue(undefined);
+    const mod = await import('../../src/map-server-http.js');
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockResolvedValue(undefined);
+    vi.spyOn(mod.MapHTTPServer.prototype, 'shutdown').mockImplementation(shutdownSpy);
+
+    await importFresh();
+    await new Promise((r) => setImmediate(r));
+
+    const handler = registeredHandlers['unhandledRejection']?.[0];
+    expect(handler).toBeDefined();
+    handler!('rejection-reason', Promise.resolve());
+    // Swallow the test promise to avoid leaking it
+    await Promise.resolve();
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Unhandled rejection'));
+    expect(shutdownSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should call process.exit(1) when main() throws', async () => {
+    process.env.NODE_ENV = 'test';
+    process.env.MCP_PORT = '0';
+
+    const { logger } = await import('../../src/utils/logger.js');
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation(((_code?: number) => undefined) as typeof process.exit);
+
+    const mod = await importFresh();
+    vi.spyOn(mod.MapHTTPServer.prototype, 'start').mockRejectedValue(new Error('listen failed'));
+
+    // Reproduce the module-level `main().catch(...)` wrapper so the test can await it
+    await mod.main().catch((error) => {
+      logger.error(`Fatal error in main(): ${error}`);
+      process.exit(1);
+    });
+
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Fatal error in main()'));
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 });

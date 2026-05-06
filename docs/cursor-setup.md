@@ -123,9 +123,9 @@ Create or edit your MCP configuration file (`.cursor/mcp.json` in your workspace
 
 Once Cursor reloads, test the integration:
 
-1. **Navigate to MCP Configuration:**: Access Settings -> "Tools & MCP" or "Model Context Protocol" section
+1. **Navigate to MCP Configuration**: Access Settings -> "Tools & MCP" or "Model Context Protocol" section
 
-![MagicLane tools in tools menu](./images/cursor-tools.png)
+![MagicLane tools in tools menu](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/cursor-tools.png?raw=true)
 
 2. **Open Cursor Composer/Chat**: Press `Ctrl+L` or `Cmd+L` to open the AI chat panel
 3. **Check MCP Status**: Look for an MCP indicator or status icon in the chat interface

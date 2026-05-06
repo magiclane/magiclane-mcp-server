@@ -232,7 +232,7 @@ describe('MapRenderTool', () => {
       vi.mocked(staticMapRender.getRenderedMap).mockResolvedValue(mockImageData);
 
       const result = await (tool as any).run({
-        render_type: 'static_map',
+        render_type: 'map_location',
         parameters: {
           corners: [-0.13, 51.495, -0.125, 51.505],
           width: 800,
@@ -249,7 +249,7 @@ describe('MapRenderTool', () => {
       vi.mocked(staticMapRender.getRenderedMap).mockResolvedValue(mockImageData);
 
       const result = await (tool as any).run({
-        render_type: 'static_map',
+        render_type: 'map_location',
         parameters: {
           around_location: {
             referenceLocation: {
@@ -272,7 +272,7 @@ describe('MapRenderTool', () => {
       } as any);
 
       const result = await (tool as any).run({
-        render_type: 'static_map',
+        render_type: 'map_location',
         parameters: {
           width: 800,
           height: 600,
@@ -333,7 +333,7 @@ describe('MapRenderTool', () => {
       vi.mocked(staticMapRender.getRenderedMap).mockResolvedValue(null as any);
 
       const result = await (tool as any).run({
-        render_type: 'static_map',
+        render_type: 'map_location',
         parameters: {
           corners: [0, 0, 1, 1],
           width: 800,
@@ -416,12 +416,12 @@ describe('MapRenderTool', () => {
       expect(result.content[0].mimeType).toBe('image/jpeg');
     });
 
-    it('should handle output_format for static map renders', async () => {
+    it('should handle output_format for map_location renders', async () => {
       const mockImageData = new Uint8Array([82, 73, 70, 70]);
       vi.mocked(staticMapRender.getRenderedMap).mockResolvedValue(mockImageData);
 
       const result = await (tool as any).run({
-        render_type: 'static_map',
+        render_type: 'map_location',
         output_format: 'image/webp',
         parameters: {
           corners: [-0.13, 51.495, -0.125, 51.505],
