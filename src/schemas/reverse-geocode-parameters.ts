@@ -15,34 +15,36 @@ export const BoundingBoxAreaSchema = z.object({
     .number()
     .min(GEO_LIMITS.LONGITUDE.MIN)
     .max(GEO_LIMITS.LONGITUDE.MAX)
-    .describe('Eastern longitude of the bounding box'),
+    .describe('Eastern (max) longitude of the box, in decimal degrees. Range -180 to 180. Must be > `west`.'),
 
   west: z
     .number()
     .min(GEO_LIMITS.LONGITUDE.MIN)
     .max(GEO_LIMITS.LONGITUDE.MAX)
-    .describe('Western longitude of the bounding box'),
+    .describe('Western (min) longitude of the box, in decimal degrees. Range -180 to 180. Must be < `east`.'),
 
   south: z
     .number()
     .min(GEO_LIMITS.LATITUDE.MIN)
     .max(GEO_LIMITS.LATITUDE.MAX)
-    .describe('Southern latitude of the bounding box'),
+    .describe('Southern (min) latitude of the box, in decimal degrees. Range -90 to 90. Must be < `north`.'),
 
   north: z
     .number()
     .min(GEO_LIMITS.LATITUDE.MIN)
     .max(GEO_LIMITS.LATITUDE.MAX)
-    .describe('Northern latitude of the bounding box'),
+    .describe('Northern (max) latitude of the box, in decimal degrees. Range -90 to 90. Must be > `south`.'),
 });
 
 /**
  * Circle area schema for reverse geocoding
  */
 export const CircleAreaSchema = z.object({
-  center: WaypointLocationSchema.describe('Circle center: text location or coordinates [longitude, latitude]'),
+  center: WaypointLocationSchema.describe(
+    'Center of the circular area. Provide `coordinates` (preferred) or `location` to resolve from text.'
+  ),
 
-  radius: z.number().positive().describe('Circle radius in meters'),
+  radius: z.number().positive().describe('Circle radius in METERS (not km). Must be positive.'),
 });
 
 /**
@@ -50,13 +52,23 @@ export const CircleAreaSchema = z.object({
  */
 export const PolygonSchema = z
   .object({
-    polyline: z.string().optional().describe('Encoded Google-style polyline string representing the polygon'),
+    polyline: z
+      .string()
+      .optional()
+      .describe(
+        'Polygon boundary encoded as a Google polyline string. ' +
+          'Provide either this OR `coordinates`; at least one is required. Prefer `coordinates` unless the polyline is already available.'
+      ),
 
     coordinates: z
       .array(z.array(z.number()))
       .min(POLYGON_DEFAULTS.MIN_POINTS, 'A polygon must have at least 3 points')
       .optional()
-      .describe('Polygon coordinates as array of [longitude, latitude] pairs'),
+      .describe(
+        'Polygon vertices as an ordered array of [longitude, latitude] pairs. Minimum 3 points. ' +
+          'The polygon is auto-closed (do not repeat the first point). ' +
+          'Provide either this OR `polyline`; at least one is required.'
+      ),
   })
   .refine((data) => data.polyline !== undefined || data.coordinates !== undefined, {
     message: "Either 'coordinates' or 'polyline' must be provided",
@@ -69,18 +81,16 @@ export const PolygonSchema = z
 export const InAreaSchema = z
   .object({
     polygon: PolygonSchema.optional().describe(
-      'Polygon area defined by encoded polyline string or coordinate array. \
-               Use this to search for addresses within a custom polygon shape'
+      'Custom polygon area defined by `polyline` or `coordinates`. Use for arbitrary non-rectangular shapes.'
     ),
 
     circle: CircleAreaSchema.optional().describe(
-      'Circular area defined by center coordinates and radius in meters. \
-               Use this to search for addresses within a specified distance from a point'
+      'Circular area defined by `center` and `radius` (METERS). Use to search within a distance from a point.'
     ),
 
     bbox: BoundingBoxAreaSchema.optional().describe(
-      'Bounding box area defined by north, south, east, and west boundaries. \
-               Use this to search for addresses within a rectangular region'
+      'Axis-aligned rectangular area defined by north/south/east/west bounds. ' +
+        'Use for simple rectangular regions (e.g. map viewport).'
     ),
   })
   .refine((data) => data.polygon !== undefined || data.circle !== undefined || data.bbox !== undefined, {
@@ -92,14 +102,28 @@ export const InAreaSchema = z
  * Polyline path schema for reverse geocoding along a route
  */
 export const AlongPathSchema = z.object({
-  polyline: z.string().optional().describe('Encoded Google-style polyline string representing the path'),
+  polyline: z
+    .string()
+    .optional()
+    .describe(
+      'Path encoded as a Google polyline string. ' +
+        'Provide either this OR `coordinates`; at least one is required. Use this when the polyline is already available (e.g. from a routing call).'
+    ),
 
   coordinates: z
     .array(z.array(z.number()))
     .optional()
-    .describe('Path coordinates as array of [longitude, latitude] pairs'),
+    .describe(
+      'Path as an ordered array of [longitude, latitude] points. ' +
+        'Provide either this OR `polyline`; at least one is required.'
+    ),
 
-  radius: z.number().positive().describe('Search radius around the polyline in meters'),
+  radius: z
+    .number()
+    .positive()
+    .describe(
+      'Search corridor width in METERS, perpendicular to the path. Must be positive. Typical values: 100-5000.'
+    ),
 });
 
 /**
@@ -119,27 +143,42 @@ export const ReverseGeocodeParametersSchema = z.object({
         .number()
         .min(GEO_LIMITS.LONGITUDE.MIN)
         .max(GEO_LIMITS.LONGITUDE.MAX)
-        .describe('Longitude coordinate'),
-      latitude: z.number().min(GEO_LIMITS.LATITUDE.MIN).max(GEO_LIMITS.LATITUDE.MAX).describe('Latitude coordinate'),
+        .describe('Longitude in decimal degrees, WGS84. Range -180 to 180.'),
+      latitude: z
+        .number()
+        .min(GEO_LIMITS.LATITUDE.MIN)
+        .max(GEO_LIMITS.LATITUDE.MAX)
+        .describe('Latitude in decimal degrees, WGS84. Range -90 to 90.'),
     })
     .optional()
-    .describe('Coordinate point for reverse geocoding. Provide longitude and latitude values.'),
+    .describe(
+      'Single point to reverse-geocode into an address. ' +
+        'MOST COMMON mode. Provide EXACTLY one of `coordinates`, `insideArea`, or `along`.'
+    ),
 
-  insideArea: InAreaSchema.optional().describe('Search inside a defined area: bounding box, circle, or polygon'),
+  insideArea: InAreaSchema.optional().describe(
+    'Return addresses found INSIDE the given shape (bbox, circle, or polygon). ' +
+      'Use for area-coverage queries (e.g. "list all addresses in this neighborhood"). ' +
+      'Provide EXACTLY one of `coordinates`, `insideArea`, or `along`.'
+  ),
 
-  along: AlongPathSchema.optional().describe('Search along a path with radius: polyline or coordinates format'),
+  along: AlongPathSchema.optional().describe(
+    'Return addresses found ALONG a path within a given radius. ' +
+      'Use for corridor queries (e.g. "addresses along this route"). ' +
+      'Provide EXACTLY one of `coordinates`, `insideArea`, or `along`.'
+  ),
 
   limit: z
     .number()
     .int()
     .positive()
     .default(SEARCH_DEFAULTS.LIMIT)
-    .describe('Maximum number of results to return (default: 5)'),
+    .describe('Maximum number of address results to return, ranked by relevance. Positive integer. Default 5.'),
 
   locale: z
     .string()
     .default(SEARCH_DEFAULTS.LOCALE)
-    .describe("ISO 639-2/639-3 language code for the result (default: 'en')"),
+    .describe('ISO 639-2 / ISO 639-3 language code for returned address fields (e.g. "en", "de", "fr"). Default "en".'),
 });
 
 /**

@@ -1173,7 +1173,7 @@ describe('MapHTTPServer – Edge Cases', () => {
   });
 
   it('should handle non-object body in maskSensitiveParams', async () => {
-    // Send an array as body — the server should handle it gracefully
+    // Send an array as body - the server should handle it gracefully
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
       headers: {
@@ -1233,7 +1233,7 @@ describe('MapHTTPServer – Shutdown', () => {
   it('should call process.exit(1) when shutdown encounters an error', async () => {
     const processExitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {}) as never);
     const server = new MapHTTPServer(0, '127.0.0.1');
-    // Don't start — httpServer is null, but mock close to throw
+    // Don't start - httpServer is null, but mock close to throw
     await server.start();
 
     // Force close to reject
@@ -1482,7 +1482,7 @@ describe('MapHTTPServer – onClose cleanup error path', () => {
         headers: {
           'Content-Type': 'application/json',
           'magiclane-api-key': 'test-key',
-          Connection: 'close', // force connection teardown → res emits 'close'
+          Connection: 'close', // force connection teardown
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -1521,12 +1521,12 @@ describe('MapHTTPServer – shutdown force-exit timeout', () => {
     await server.start();
 
     const httpServer = server.getHTTPServer()!;
-    // Stub close so it never calls its callback — simulates a hung shutdown
+    // Stub close so it never calls its callback - simulates a hung shutdown
     const closeSpy = vi.spyOn(httpServer, 'close').mockImplementation(() => httpServer as any);
 
     vi.useFakeTimers();
 
-    // Start shutdown but do NOT await — it will hang on the never-resolving Promise
+    // Start shutdown but do NOT await - it will hang on the never-resolving Promise
     void server.shutdown().catch(() => {});
 
     // Advance fake time past SHUTDOWN_TIMEOUT_MS (10 000 ms)
@@ -1599,7 +1599,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
 
   it('should NOT auto-invoke main() when NODE_ENV=test', async () => {
     process.env.NODE_ENV = 'test';
-    // Spy on logger.info — if main()/logStartupConfig ran, we'd see the auth log line
+    // Spy on logger.info - if main()/logStartupConfig ran, we'd see the auth log line
     const { logger } = await import('../../src/utils/logger.js');
     const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
 

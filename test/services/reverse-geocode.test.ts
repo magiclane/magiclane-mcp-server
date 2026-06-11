@@ -101,6 +101,44 @@ describe('Reverse Geocode Service', () => {
     expect(waypointArray.length).toBeGreaterThan(0);
   });
 
+  it('should omit circle center payload when center has no coordinates', async () => {
+    // The circle center is supplied as a `location` to resolve (no coordinates), so
+    // `if (center.coordinates)` takes its FALSE branch and no center payload is built.
+    mockApiResponse = {
+      results: [
+        {
+          name: 'Some Place',
+          coordinates: [2.3522, 48.8566],
+        },
+      ],
+    };
+
+    const parameters: ReverseGeocodeParameters = {
+      insideArea: {
+        circle: {
+          center: {
+            location: {
+              text: 'Paris',
+              target: 'cities',
+              reference_location: { location_text: 'France' },
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          radius: 1500,
+        },
+      },
+      locale: 'en',
+      limit: 5,
+    };
+
+    const result = await getReverseGeocodeContent(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(Array.isArray(result)).toBe(true);
+    expect((result as WaypointResponse[]).length).toBe(1);
+  });
+
   it('should reverse geocode area using in parameter with bbox', async () => {
     const mockResults: WaypointResponse[] = [
       {

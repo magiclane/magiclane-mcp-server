@@ -130,6 +130,30 @@ describe('resolveOverlayData', () => {
       }
     });
 
+    it('should omit the address line in the label when address has no usable parts', async () => {
+      // `address` is present but none of street_name/city/country are set, so
+      // `if (addrParts.length > 0)` takes its FALSE branch and no address segment
+      // is appended to the label.
+      vi.mocked(search.getLocation).mockResolvedValue({
+        coordinates: [2.3522, 48.8566] as [number, number],
+        name: 'Nameless Spot',
+        address: { postal_code: '75001' },
+      } as any);
+
+      const input: InteractiveMapParameters = {
+        display_type: 'location',
+        zoom: 12,
+        parameters: { referenceLocation: { coordinates: { latitude: 48.8566, longitude: 2.3522 } } },
+      } as any;
+
+      const result = await resolveOverlayData(input);
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.displayLabel).toBe('Nameless Spot');
+      }
+    });
+
     it('should return error when getLocation fails', async () => {
       vi.mocked(search.getLocation).mockResolvedValue({
         error: 'Location not found',

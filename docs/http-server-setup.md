@@ -184,7 +184,7 @@ curl -X POST http://localhost:3000/mcp \
         "reference_location": {
           "location_text": "Paris, France"
         },
-        "max_results": 5
+        "limit": 5
       }
     }
   }'
@@ -505,7 +505,7 @@ async function callTool(apiKey: string, toolName: string, args: object) {
 const result = await callTool('your_api_key', 'magiclane-location_search', {
   text: 'Central Park',
   reference_location: { location_text: 'New York, USA' },
-  max_results: 5,
+  limit: 5,
 });
 console.log(result);
 
@@ -564,7 +564,7 @@ console.log(route);
               arguments: {
                 text: text,
                 reference_location: { location_text: 'USA' },
-                max_results: 5,
+                limit: 5,
               },
             },
           }),

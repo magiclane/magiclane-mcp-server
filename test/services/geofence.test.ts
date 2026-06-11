@@ -1139,7 +1139,6 @@ describe('checkPointsInGeofences', () => {
       points: [{ coordinates: { longitude: 2.35, latitude: 48.85 } }],
     });
 
-    // checked_geofences is undefined → ?? [] → length === 0 → error
     expect(isError(result)).toBe(true);
     expect((result as ErrorResponse).error).toBe('Invalid response format from geofence point check');
   });

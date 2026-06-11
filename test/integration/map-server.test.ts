@@ -543,7 +543,7 @@ describe('MapServer', () => {
       // Clear module registry so map-server.js re-executes (runs main().catch())
       vi.resetModules();
 
-      // Fresh import — module-level main().catch(...) fires
+      // Fresh import - module-level main().catch(...) fires
       await import('../../src/map-server.js');
 
       // Yield to the micro/macro task queue so async main() can reject

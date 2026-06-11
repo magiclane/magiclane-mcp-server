@@ -244,10 +244,10 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
     .ctl-btn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .ctl-btn.is-active { color: var(--accent); border-color: var(--panel-border-accent); }
 
-    /* Info button — shown when routeInfo provided */
+    /* Info button - shown when routeInfo provided */
     #info-btn { display: none; }
 
-    /* Results button — shown when markers exist */
+    /* Results button - shown when markers exist */
     #results-btn { display: none; position: relative; }
     .result-count {
       position: absolute;
@@ -790,46 +790,46 @@ const tilesURL = 'https://api.magiclane.net/api/v1/tiles/{z}/{x}/{y}.mvt?authTok
 // landuse + landuse_overlay + water + waterway + road + admin + place + poi + aeroway.
 const PALETTES = {
   light: {
-    background: '#edf2ed',
-    land: '#f2ede4',
+    background: '#eef1ee',
+    land: '#f1f2f0',
     // Nature greens (wood / forest / open green / grassland / heathland)
     forest: '#a8cc90',
     wood: '#b8d4a0',
     green: '#c4dcac',
     grassland: '#cce0b0',
-    heathland: '#d0dcac',
+    heathland: '#cad8b8',
     // Parks and recreation
     park: '#badc9c',
     park_intense: '#a0cc80',
     sport: '#b8dca4',
     playground: '#d0e8b4',
-    cemetery: '#c0ccac',
+    cemetery: '#c2ccc0',
     // Built / urban
-    urban: '#e8e0cc',
-    residential: '#ede8d4',
+    urban: '#e4e4e0',
+    residential: '#eaeae6',
     // Industrial / commercial / military
-    industry: '#daccb4',
-    commercial: '#e0c8bc',
-    military: '#d0c0ac',
+    industry: '#d6d4ce',
+    commercial: '#dccccc',
+    military: '#cbc8c0',
     // Institutional
-    hospital: '#ecccc8',
-    school: '#e8dcb0',
+    hospital: '#ecd0cc',
+    school: '#e2dccc',
     // Transport / parking
-    airport: '#d4ccbc',
-    apron: '#c8c2b4',
-    parking: '#d0c8b8',
-    transport: '#c0b8a8',
-    gas: '#dccca8',
+    airport: '#d4d2cc',
+    apron: '#c6c6c2',
+    parking: '#d0cec8',
+    transport: '#bcbab4',
+    gas: '#d4ccc0',
     // Beach / desert / sand / snow
-    sand: '#ecdcb0',
+    sand: '#ead8b4',
     snow: '#f2f5f8',
     glacier: '#d4e4ec',
-    rock: '#c8c0b0',
-    mud: '#c0b09c',
+    rock: '#c4c0b8',
+    mud: '#bcb4a8',
     // Farms
-    farm: '#e8dcb0',
-    vineyard: '#d8c898',
-    orchard: '#d0dc98',
+    farm: '#e2dccc',
+    vineyard: '#cfc8b4',
+    orchard: '#cad8b4',
     // Water (medium blue–teal)
     water: '#88bcd0',
     water_sea: '#7ab4c8',
@@ -841,16 +841,16 @@ const PALETTES = {
     rd_motor_fill: '#f4ac50',
     rd_trunk_case: '#b87040',
     rd_trunk_fill: '#f0a068',
-    rd_primary_case: '#b8a058',
-    rd_primary_fill: '#f8e080',
-    rd_secondary_case: '#b8b080',
-    rd_secondary_fill: '#f8f0b0',
-    rd_minor_case: '#c8c2b0',
+    rd_primary_case: '#b8a868',
+    rd_primary_fill: '#f4e4a8',
+    rd_secondary_case: '#b8b4a0',
+    rd_secondary_fill: '#f4f1d8',
+    rd_minor_case: '#c8c5bc',
     rd_minor_fill: '#ffffff',
-    rd_pedestrian_case: '#c0b4a0',
-    rd_pedestrian_fill: '#f0e8c8',
-    rd_path: '#a08870',
-    rd_track: '#b09c78',
+    rd_pedestrian_case: '#c0b8ac',
+    rd_pedestrian_fill: '#ece8d8',
+    rd_path: '#9c8c7c',
+    rd_track: '#a89c84',
     rd_construction: '#cc9068',
     rail: '#7c8494',
     rail_subway: '#9c6878',
@@ -868,9 +868,9 @@ const PALETTES = {
     label_water: '#386480',
     label_park: '#386838',
     // Buildings
-    building_fill: '#e0d8c8',
-    building_outline: '#ccc0a8',
-    building_3d: '#e4dccc',
+    building_fill: '#dedcd6',
+    building_outline: '#c8c4bc',
+    building_3d: '#e2dfd6',
     poi_dot: '#5888c8',
     poi_dot_important: '#d85838'
   },
@@ -953,7 +953,7 @@ let currentTheme = 'light';
 
 // ── Build a complete style spec for a given palette ────────────────────────────
 function buildStyle(p) {
-  // Map every landuse class from the JSON spec → a palette color
+  // Map every landuse class from the JSON spec
   // Classes from AreasPolygonLayers (mblayer 6 = landuse, mblayer 5 = landuse_overlay)
   const landuseClassToColor = [
     'match', ['get', 'class'],
@@ -1059,7 +1059,7 @@ function buildStyle(p) {
     },
     light: { anchor: 'viewport', color: 'white', intensity: 0.4 },
     layers: [
-      /* ── Background canvas (sea colour — land polygons paint over it) */
+      /* ── Background canvas (sea colour - land polygons paint over it) */
       { id: 'background', type: 'background', paint: { 'background-color': p.water_sea } },
 
       /* ── Land base (continents) ─────────────────────────── */
@@ -1253,7 +1253,7 @@ function buildStyle(p) {
       },
 
       /* ── ROAD CASINGS (outer outlines, drawn first) ─────────────────
-         Order: minor → major so motorways outline over residentials.
+         Order: minor to major so motorways outline over residentials.
          Classes from RoadsLinesLayers JSON spec. */
       {
         id: 'road_pedestrian_casing',
@@ -1687,7 +1687,7 @@ function buildStyle(p) {
         }
       },
 
-      /* Park / forest / nature labels — italic green */
+      /* Park / forest / nature labels - italic green */
       {
         id: 'park-labels',
         type: 'symbol',
@@ -1712,7 +1712,7 @@ function buildStyle(p) {
         }
       },
 
-      /* POI dots — coloured circles for points of interest */
+      /* POI dots - coloured circles for points of interest */
       {
         id: 'poi_dot_important',
         type: 'circle',
@@ -1749,7 +1749,7 @@ function buildStyle(p) {
         }
       },
 
-      /* Important POI labels (i_poi) — bigger, bolder */
+      /* Important POI labels (i_poi) - bigger, bolder */
       {
         id: 'poi_label_important',
         type: 'symbol',
@@ -1778,7 +1778,7 @@ function buildStyle(p) {
         }
       },
 
-      /* Regular POI labels (r_poi) — smaller, muted */
+      /* Regular POI labels (r_poi) - smaller, muted */
       {
         id: 'poi_label_regular',
         type: 'symbol',
@@ -2024,7 +2024,7 @@ const map = new maplibregl.Map({
   antialias: true
 });
 
-// Native MapLibre controls — navigation (zoom + compass), scale
+// Native MapLibre controls - navigation (zoom + compass), scale
 map.addControl(new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true, showZoom: true }), 'bottom-right');
 map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }), 'bottom-right');
 

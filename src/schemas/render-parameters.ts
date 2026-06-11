@@ -19,14 +19,15 @@ import { z } from 'zod';
  */
 export const RenderLocationParametersSchema = z.object({
   referenceLocation: WaypointLocationSchema.describe(
-    'Reference location for map rendering, specified as coordinates or place name/address'
+    'Center of the rendered map view. Provide `coordinates` (preferred) or `location` to resolve from text.'
   ),
 
   distance: z
     .number()
     .default(MAP_RENDER_DEFAULTS.SEARCH_RADIUS_METERS)
     .describe(
-      'Search radius in meters around the reference location to include in the rendered map view. Defaults to 500 meters, change ONLY IF the user has specific requirements.'
+      'Radius in METERS around `referenceLocation` to include in the rendered view; controls the implicit zoom level. ' +
+        'Default 500 m. Change ONLY when the user explicitly asks for a wider/narrower view.'
     ),
 });
 
@@ -41,7 +42,8 @@ export const SimpleMapParametersSchema = z.object({
     .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
     .default(MAP_RENDER_DEFAULTS.WIDTH_PX)
     .describe(
-      'Image width in pixels, Defaults to 800px. Must be between 200 and 2000 pixels. Change ONLY IF the user has specific requirements.'
+      'Output image width in PIXELS. Integer in [200, 2000]. Default 800. ' +
+        'Change ONLY when the user requests a specific size or aspect ratio.'
     ),
 
   height: z
@@ -51,25 +53,24 @@ export const SimpleMapParametersSchema = z.object({
     .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
     .default(MAP_RENDER_DEFAULTS.HEIGHT_PX)
     .describe(
-      'Image height in pixels, Defaults to 600px. Must be between 200 and 2000 pixels. Change ONLY IF the user has specific requirements.'
+      'Output image height in PIXELS. Integer in [200, 2000]. Default 600. ' +
+        'Change ONLY when the user requests a specific size or aspect ratio.'
     ),
 
-  // markers: z.array(z.tuple([
-  //     z.number().min(-180).max(180),
-  //     z.number().min(-90).max(90)]))
-  //   .min(2)
-  //   .optional()
-  //   .describe('Route coordinates [longitude, latitude] path to display on the map. \
-  //             Use all coordinates from the routing tool's waypoints or geometry.coordinates array to visualize the complete route path. \
-  //             Each coordinate pair represents a point along the route to be rendered on the map.'),
-
-  corners: z.array(z.number()).length(4).optional().describe(
-    'Bounding box corners to fit the map view to specified area. \
-                         Provide as [minLon, minLat, maxLon, maxLat] where lon is -180 to 180 and lat is -90 to 90.'
-  ),
+  corners: z
+    .array(z.number())
+    .length(4)
+    .optional()
+    .describe(
+      'Bounding box to fit the map view, as exactly four numbers: [minLon, minLat, maxLon, maxLat]. ' +
+        'Longitude range -180 to 180, latitude range -90 to 90. Must satisfy minLon<maxLon and minLat<maxLat. ' +
+        'Provide EITHER `corners` OR `around_location` - NOT both.'
+    ),
 
   around_location: RenderLocationParametersSchema.optional().describe(
-    'Reference location and distance radius to center the map rendering around a specific point.'
+    'Center the map on a reference point with an explicit search radius. ' +
+      'Provide EITHER `around_location` OR `corners` - NOT both. ' +
+      'Use this for "show me an area around X" requests.'
   ),
 });
 
@@ -82,28 +83,26 @@ export const SimpleMapParametersSchema = z.object({
  */
 export const RenderParametersSchema = z.object({
   render_type: RenderType.describe(
-    'Type of map visualization to render. Choose based on the task: \n\
-    - "routing": Visualize a calculated driving/walking/cycling route between waypoints (requires RoutingParametersSchema) \n\
-    - "isochrone": Show reachability/accessibility areas from a starting point within time/distance limits (requires IsochroneParametersSchema) \n\
-    - "round_trip": Display a circular route that starts and ends at the same location (requires RoundTripParametersSchema) \n\
-    - "map_location": Render a basic map view of a specific area using bounding box corners or centered on a location (requires SimpleMapParametersSchema)'
+    'What to render on the map. Exactly one of: ' +
+      '"routing": a calculated route path between waypoints (use RoutingParametersSchema). ' +
+      '"isochrone": reachability polygon(s) from an origin within time/distance limits (use IsochroneParametersSchema). ' +
+      '"round_trip": a circular loop starting and ending at the same point (use RoundTripParametersSchema). ' +
+      '"map_location": a static basemap centered on an area or fit to a bounding box (use SimpleMapParametersSchema).'
   ),
 
   output_format: RenderFormat.describe(
-    'MIME type for the rendered map image. Must use full MIME type format: \n\
-    - "image/png" for PNG format (default, best for screenshots and transparency) \n\
-    - "image/jpeg" for JPEG format (smaller file size, no transparency) \n\
-    - "image/webp" for WebP format (modern format with good compression)'
+    'Output image format as a full MIME type. Exactly one of: ' +
+      '"image/png" (default; lossless, supports transparency, best for diagrams/markers), ' +
+      '"image/jpeg" (lossy; smallest file size; NO transparency), ' +
+      '"image/webp" (modern; good compression; supports transparency).'
   ),
 
   parameters: z
     .union([RoutingParametersSchema, IsochroneParametersSchema, RoundTripParametersSchema, SimpleMapParametersSchema])
     .describe(
-      'Parameters for the selected render_type. MUST match the render_type selection: \n\
-    - Use RoutingParametersSchema when render_type is "routing" \n\
-    - Use IsochroneParametersSchema when render_type is "isochrone" \n\
-    - Use RoundTripParametersSchema when render_type is "round_trip" \n\
-    - Use SimpleMapParametersSchema when render_type is "static_map"'
+      'Parameters for the selected `render_type`. The shape MUST match `render_type`: ' +
+        '"routing": RoutingParametersSchema; "isochrone": IsochroneParametersSchema; ' +
+        '"round_trip": RoundTripParametersSchema; "map_location": SimpleMapParametersSchema.'
     ),
 });
 

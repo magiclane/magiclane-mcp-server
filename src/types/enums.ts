@@ -28,7 +28,6 @@ export const PoiCategoriesType = z.enum([
   'shopping',
   'car_services',
   'public_transport',
-  'wiki',
   'education',
   'entertainment',
   'public_services',
@@ -57,11 +56,16 @@ export const PoiCategoriesType = z.enum([
 export const TransportType = z.enum(['car', 'lorry', 'truck', 'pedestrian', 'bike', 'public']);
 
 /**
- * Route optimization strategies
- * - fastest: Minimize travel time
- * - shortest: Minimize distance
- * - economic: Optimize for fuel efficiency
- * - scenic: Prefer scenic routes
+ * Route optimization strategies / cost models.
+ *
+ * - fastest: Minimize travel time (default; valid for all transport modes).
+ * - shortest: Minimize distance (valid for all transport modes).
+ * - economic: Energy-minimizing cost model. VALID ONLY for e-bikes —
+ *   requires `transport="bike"` AND `vehicle.profile` set to a pedelec/spedelec
+ *   sub-profile (e.g. `"city_pedelec"`, `"road_spedelec"`). Not valid for cars,
+ *   trucks, regular bikes, or pedestrians.
+ * - scenic: Prefers scenic roads at the cost of travel time. Valid for car,
+ *   truck/lorry, and pedestrian. NOT valid for `transport="bike"`.
  */
 export const RoutingType = z.enum(['fastest', 'shortest', 'economic', 'scenic']);
 
@@ -86,17 +90,25 @@ export const AvoidableFeature = z.enum(['highway', 'toll', 'ferry', 'unpaved', '
 export const DetailsLevel = z.enum(['full', 'path', 'timedistance']);
 
 /**
- * Preferences for intermediate stop placement along routes
+ * Preferences for intermediate poi placement along routes
  */
 export const StopPreference = z.enum([
-  'close to destination',
-  'close to departure',
+  'based on reference location',
   'midpoint of the route',
+  'after some distance from departure',
   'no matter',
-  'fix location',
 ]);
 
-// === ROUND TRIP / ISOCHRONE ENUMS ===
+/**
+ * Waypoint types for routing
+ * - reference_poi: Points of Interest (businesses, landmarks, etc.) around a reference location
+ * - along_route_poi: Points of Interest (businesses, landmarks, etc.) searched along the route
+ * - address: Specific addresses, locations or cities
+ * - coordinates: Raw geographic coordinates [longitude, latitude]
+ */
+export const WaypointType = z.enum(['reference_poi', 'along_route_poi', 'address', 'coordinates']);
+
+// === ROUND TRIP / ISOCHRONE ENUMS ---
 
 /**
  * Transport mode detailed profiles for specialized routing

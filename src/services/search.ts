@@ -199,10 +199,6 @@ export async function getFirstSearchResult(
         }
       }
     }
-
-    if (searchParameters.target === TargetType.Enum.pois) {
-      searchParameters.reference_location.location_text = undefined;
-    }
   }
 
   const payload = buildSearchPayload(searchParameters);

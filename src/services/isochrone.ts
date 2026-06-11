@@ -6,13 +6,20 @@
 import type { IsochroneAPIResponse, IsochroneParameters, IsochroneResponse } from '../schemas/isochrone-parameters.js';
 import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 import { fetchApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
+import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
 import { getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { API_ENDPOINTS } from '../config/constants.js';
 
-/** Isochrone API request payload structure */
+/**
+ * Isochrone API request payload structure.
+ *
+ * The `vehicle` block (when present) carries an optional sub-`profile` for
+ * bike/pedestrian, plus dimensions/weight for truck/lorry and a flattened
+ * EV block (`range`, `*_soc`, `charger_overhead`) for electric vehicles.
+ */
 export interface IsochronePayload {
   transport: string;
   type: string;
@@ -21,29 +28,71 @@ export interface IsochronePayload {
   avoid: string[];
   geometry: string;
   locale: string;
+  vehicle?: {
+    profile?: string;
+    mass?: number;
+    speed?: number;
+    fuel?: string;
+    height?: number;
+    length?: number;
+    width?: number;
+    axle?: number;
+    range?: number;
+    departure_soc?: number;
+    chargerArrival_soc?: number;
+    chargerDeparture_soc?: number;
+    destination_soc?: number;
+    charger_overhead?: number;
+    plate?: string;
+  };
 }
 
 /**
  * Builds isochrone API request payload.
  *
  * Transforms user-provided isochrone parameters into the specific JSON structure
- * required by the MagicLane API. Handles coordinate precedence where provided
- * waypoints override parameters.waypoints if available.
+ * required by the MagicLane API. When `parameters.vehicle` is present, its
+ * dimensions, fuel type, and EV block are flattened onto the `vehicle` payload
+ * object that the API expects (matching the shape used by the routing service).
+ * The `vehicle` block is omitted entirely when `parameters.vehicle` is undefined.
  *
  * @param {IsochroneParameters} parameters - User-provided isochrone calculation parameters
  * @param {Coordinates} waypoints - Resolved coordinate array for departure point [lon, lat]
- * @returns {IsochronePayload} API-compatible request payload with transport, ranges, and geometry settings
+ * @returns {IsochronePayload} API-compatible request payload with transport, ranges, geometry, and optional vehicle profile
  * @internal
  */
 function buildIsochronePayload(parameters: IsochroneParameters, waypoints: Coordinates): IsochronePayload {
+  const v = parameters.vehicle;
+  const safeType = sanitizeRoutingType(parameters.type, parameters.transport, v?.profile);
   return {
     transport: parameters.transport,
-    type: parameters.type,
+    type: safeType,
     departure: waypoints,
     ranges: parameters.ranges,
     avoid: parameters.avoid,
     geometry: 'lineString',
     locale: parameters.locale,
+    ...(v
+      ? {
+          vehicle: {
+            profile: v.profile,
+            mass: v.mass,
+            speed: v.speed,
+            fuel: v.fuel,
+            height: v.height,
+            length: v.length,
+            width: v.width,
+            axle: v.axle,
+            range: v.ev?.range,
+            departure_soc: v.ev?.departure_soc,
+            chargerArrival_soc: v.ev?.chargerArrival_soc,
+            chargerDeparture_soc: v.ev?.chargerDeparture_soc,
+            destination_soc: v.ev?.destination_soc,
+            charger_overhead: v.ev?.charger_overhead,
+            plate: v.plate,
+          },
+        }
+      : {}),
   };
 }
 

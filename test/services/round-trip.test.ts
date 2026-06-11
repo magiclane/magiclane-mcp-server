@@ -495,7 +495,9 @@ describe('Round Trip Service', () => {
       mockApiResponse = mockRouteResponse;
 
       const parameters: RoundTripParameters = {
-        transport: 'bike',
+        // Use car + scenic so the sanitizer keeps `type` unchanged
+        // (bike + scenic would be downgraded to "fastest" by sanitizeRoutingType).
+        transport: 'car',
         type: 'scenic',
         departure: { coordinates: { longitude: 10.0, latitude: 50.0 } },
         range: 7200,
@@ -514,7 +516,7 @@ describe('Round Trip Service', () => {
       const callArgs = vi.mocked(requests.fetchApiResponse).mock.calls[0];
       const payload = callArgs[1] as any;
 
-      expect(payload).toHaveProperty('transport', 'bike');
+      expect(payload).toHaveProperty('transport', 'car');
       expect(payload).toHaveProperty('type', 'scenic');
       expect(payload).toHaveProperty('avoid', ['highway', 'toll']);
       expect(payload).toHaveProperty('profile', 'road');
@@ -594,6 +596,179 @@ describe('Round Trip Service', () => {
       const result = await getRoundTripDetails(parameters);
 
       expect(result).not.toHaveProperty('error');
+    });
+  });
+
+  describe('vehicle profile flattening', () => {
+    const mockRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Berlin', coordinates: [13.405, 52.52] },
+            { name: 'Berlin', coordinates: [13.405, 52.52] },
+          ],
+          points: { coordinates: [[13.405, 52.52]] },
+          travel_time: 3600,
+          travel_distance: 50000,
+          locale: 'en',
+        },
+      ],
+    };
+
+    it('should flatten truck vehicle profile into the API payload', async () => {
+      let capturedPayload: any = null;
+      vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+        capturedPayload = payload;
+        return mockRouteResponse;
+      });
+
+      const parameters: RoundTripParameters = {
+        departure: { coordinates: { longitude: 13.405, latitude: 52.52 } },
+        transport: 'truck',
+        type: 'shortest',
+        range: 30000,
+        locale: 'en',
+        avoid: ['unpaved'],
+        profile: 'city',
+        number_of_routes: 1,
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+        vehicle: {
+          mass: 38000,
+          axle: 11500,
+          height: 410,
+          length: 2400,
+          width: 255,
+          fuel: 'diesel',
+        },
+      } as RoundTripParameters;
+
+      const result = await getRoundTripApiResponse(parameters);
+
+      expect(result).not.toHaveProperty('error');
+      expect(capturedPayload).toBeDefined();
+      expect(capturedPayload.vehicle).toBeDefined();
+      expect(capturedPayload.vehicle.mass).toBe(38000);
+      expect(capturedPayload.vehicle.axle).toBe(11500);
+      expect(capturedPayload.vehicle.height).toBe(410);
+      expect(capturedPayload.vehicle.length).toBe(2400);
+      expect(capturedPayload.vehicle.width).toBe(255);
+      expect(capturedPayload.vehicle.fuel).toBe('diesel');
+      // ev fields are absent because no `ev` block was provided.
+      expect(capturedPayload.vehicle.range).toBeUndefined();
+    });
+
+    it('should flatten EV vehicle.ev block (range + SoC) into the API payload', async () => {
+      let capturedPayload: any = null;
+      vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+        capturedPayload = payload;
+        return mockRouteResponse;
+      });
+
+      const parameters: RoundTripParameters = {
+        departure: { coordinates: { longitude: 13.405, latitude: 52.52 } },
+        transport: 'car',
+        type: 'fastest',
+        range: 3600,
+        locale: 'en',
+        avoid: [],
+        profile: 'city',
+        number_of_routes: 1,
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+        vehicle: {
+          mass: 2100,
+          fuel: 'electric',
+          ev: {
+            range: 350000,
+            departure_soc: 0.8,
+            destination_soc: 0.2,
+            chargerArrival_soc: 0.1,
+            chargerDeparture_soc: 0.8,
+            charger_overhead: 7,
+          },
+        },
+      } as RoundTripParameters;
+
+      const result = await getRoundTripApiResponse(parameters);
+
+      expect(result).not.toHaveProperty('error');
+      expect(capturedPayload).toBeDefined();
+      expect(capturedPayload.vehicle).toBeDefined();
+      expect(capturedPayload.vehicle.fuel).toBe('electric');
+      expect(capturedPayload.vehicle.range).toBe(350000);
+      expect(capturedPayload.vehicle.departure_soc).toBe(0.8);
+      expect(capturedPayload.vehicle.destination_soc).toBe(0.2);
+      expect(capturedPayload.vehicle.chargerArrival_soc).toBe(0.1);
+      expect(capturedPayload.vehicle.chargerDeparture_soc).toBe(0.8);
+      expect(capturedPayload.vehicle.charger_overhead).toBe(7);
+    });
+
+    it('should let vehicle.profile override the top-level profile in the payload', async () => {
+      let capturedPayload: any = null;
+      vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+        capturedPayload = payload;
+        return mockRouteResponse;
+      });
+
+      const parameters: RoundTripParameters = {
+        departure: { coordinates: { longitude: 13.405, latitude: 52.52 } },
+        transport: 'bike',
+        type: 'economic',
+        range: 3600,
+        locale: 'en',
+        avoid: [],
+        profile: 'city', // top-level
+        number_of_routes: 1,
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+        vehicle: {
+          profile: 'city_pedelec', // overrides top-level
+          fuel: 'electric', // required by VehicleSpecSchema
+        },
+      } as RoundTripParameters;
+
+      const result = await getRoundTripApiResponse(parameters);
+
+      expect(result).not.toHaveProperty('error');
+      expect(capturedPayload).toBeDefined();
+      // Top-level `profile` resolved to the vehicle override.
+      expect(capturedPayload.profile).toBe('city_pedelec');
+      expect(capturedPayload.vehicle).toBeDefined();
+      expect(capturedPayload.vehicle.profile).toBe('city_pedelec');
+    });
+
+    it('should omit the vehicle block entirely when parameters.vehicle is undefined', async () => {
+      let capturedPayload: any = null;
+      vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+        capturedPayload = payload;
+        return mockRouteResponse;
+      });
+
+      const parameters: RoundTripParameters = {
+        departure: { coordinates: { longitude: 13.405, latitude: 52.52 } },
+        transport: 'pedestrian',
+        type: 'fastest',
+        range: 1800,
+        locale: 'en',
+        avoid: [],
+        profile: 'walk',
+        number_of_routes: 1,
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+      };
+
+      const result = await getRoundTripApiResponse(parameters);
+
+      expect(result).not.toHaveProperty('error');
+      expect(capturedPayload).toBeDefined();
+      expect('vehicle' in capturedPayload).toBe(false);
+      // Top-level `profile` is unchanged when no vehicle.profile is provided.
+      expect(capturedPayload.profile).toBe('walk');
     });
   });
 });

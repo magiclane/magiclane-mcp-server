@@ -506,4 +506,145 @@ describe('Isochrone Service', () => {
     expect((result as any).error).toBe('Isochrone API request failed: Invalid parameters');
     expect((result as any).status_code).toBe(400);
   });
+
+  it('should flatten truck vehicle profile (dimensions, weight, axle) into the API payload', async () => {
+    const mockIsochroneResponse = {
+      routes: [
+        {
+          distance: 5000,
+          time: 600,
+          bbox: [2.2, 48.7, 2.5, 49.0],
+          points: { type: 'polyline', polyline: 'abc', coordinates: [[2.3, 48.8, 0]] },
+        },
+      ],
+    };
+
+    // Capture the payload that reaches fetchApiResponse so we can assert vehicle flattening.
+    let capturedPayload: any = null;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+      capturedPayload = payload;
+      return mockIsochroneResponse;
+    });
+
+    const parameters: IsochroneParameters = {
+      transport: 'truck',
+      type: 'shortest',
+      departure: { coordinates: { longitude: 4.4777, latitude: 51.9244 } },
+      ranges: [10000],
+      avoid: ['unpaved'],
+      locale: 'en',
+      vehicle: {
+        mass: 38000,
+        axle: 11500,
+        height: 410,
+        length: 2400,
+        width: 255,
+        fuel: 'diesel',
+        plate: 'BB-123-CC',
+      },
+    } as IsochroneParameters;
+
+    const result = await getIsochroneContent(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(capturedPayload).toBeDefined();
+    expect(capturedPayload.vehicle).toBeDefined();
+    expect(capturedPayload.vehicle.mass).toBe(38000);
+    expect(capturedPayload.vehicle.axle).toBe(11500);
+    expect(capturedPayload.vehicle.height).toBe(410);
+    expect(capturedPayload.vehicle.length).toBe(2400);
+    expect(capturedPayload.vehicle.width).toBe(255);
+    expect(capturedPayload.vehicle.fuel).toBe('diesel');
+    expect(capturedPayload.vehicle.plate).toBe('BB-123-CC');
+    // ev fields must be undefined when no `ev` block was provided.
+    expect(capturedPayload.vehicle.range).toBeUndefined();
+    expect(capturedPayload.vehicle.departure_soc).toBeUndefined();
+  });
+
+  it('should flatten EV vehicle.ev block (range, SoC thresholds) into the API payload', async () => {
+    const mockIsochroneResponse = {
+      routes: [
+        {
+          distance: 200000,
+          time: 7200,
+          bbox: [2.0, 48.0, 3.0, 49.5],
+          points: { type: 'polyline', polyline: 'def', coordinates: [[2.5, 48.5, 0]] },
+        },
+      ],
+    };
+
+    let capturedPayload: any = null;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+      capturedPayload = payload;
+      return mockIsochroneResponse;
+    });
+
+    const parameters: IsochroneParameters = {
+      transport: 'car',
+      type: 'fastest',
+      departure: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      ranges: [3600],
+      avoid: [],
+      locale: 'en',
+      vehicle: {
+        mass: 2100,
+        fuel: 'electric',
+        ev: {
+          range: 350000,
+          departure_soc: 0.8,
+          destination_soc: 0.2,
+          chargerArrival_soc: 0.1,
+          chargerDeparture_soc: 0.8,
+          charger_overhead: 7,
+        },
+      },
+    } as IsochroneParameters;
+
+    const result = await getIsochroneContent(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(capturedPayload).toBeDefined();
+    expect(capturedPayload.vehicle).toBeDefined();
+    expect(capturedPayload.vehicle.fuel).toBe('electric');
+    expect(capturedPayload.vehicle.range).toBe(350000);
+    expect(capturedPayload.vehicle.departure_soc).toBe(0.8);
+    expect(capturedPayload.vehicle.destination_soc).toBe(0.2);
+    expect(capturedPayload.vehicle.chargerArrival_soc).toBe(0.1);
+    expect(capturedPayload.vehicle.chargerDeparture_soc).toBe(0.8);
+    expect(capturedPayload.vehicle.charger_overhead).toBe(7);
+  });
+
+  it('should omit the vehicle block entirely when parameters.vehicle is undefined', async () => {
+    const mockIsochroneResponse = {
+      routes: [
+        {
+          distance: 1000,
+          time: 300,
+          bbox: [2.3, 48.8, 2.4, 48.9],
+          points: { type: 'polyline', polyline: 'ghi', coordinates: [[2.35, 48.85, 0]] },
+        },
+      ],
+    };
+
+    let capturedPayload: any = null;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
+      capturedPayload = payload;
+      return mockIsochroneResponse;
+    });
+
+    const parameters: IsochroneParameters = {
+      transport: 'pedestrian',
+      type: 'fastest',
+      departure: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      ranges: [600],
+      avoid: [],
+      locale: 'en',
+    };
+
+    const result = await getIsochroneContent(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(capturedPayload).toBeDefined();
+    expect('vehicle' in capturedPayload).toBe(false);
+  });
 });

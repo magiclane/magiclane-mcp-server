@@ -5,6 +5,7 @@
 
 import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
+import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
 import { getLocation } from './search.js';
@@ -20,7 +21,14 @@ import type {
 } from '../schemas/routing-parameters.js';
 import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 
-/** API request payload structure for round-trip routing */
+/**
+ * API request payload structure for round-trip routing.
+ *
+ * `profile` is the resolved sub-profile shortcut (top-level `profile`, possibly
+ * overridden by `vehicle.profile`). The optional `vehicle` block additionally
+ * carries dimensions/weight for truck/lorry and a flattened EV block
+ * (`range`, `*_soc`, `charger_overhead`) for electric vehicles.
+ */
 interface RoundTripPayload {
   transport: string;
   type: string;
@@ -35,6 +43,23 @@ interface RoundTripPayload {
     range: number;
     random: number;
   };
+  vehicle?: {
+    profile?: string;
+    mass?: number;
+    speed?: number;
+    fuel?: string;
+    height?: number;
+    length?: number;
+    width?: number;
+    axle?: number;
+    range?: number;
+    departure_soc?: number;
+    chargerArrival_soc?: number;
+    chargerDeparture_soc?: number;
+    destination_soc?: number;
+    charger_overhead?: number;
+    plate?: string;
+  };
 }
 
 /**
@@ -44,18 +69,29 @@ interface RoundTripPayload {
  * required by the MagicLane API for round-trip route calculation. The API calculates
  * a circular route that returns to the starting point within the specified time range.
  *
+ * Profile resolution: when `parameters.vehicle.profile` is provided it overrides the
+ * top-level `parameters.profile`; the resolved value is sent as the top-level
+ * `profile` payload field. When `parameters.vehicle` is present, its dimensions,
+ * fuel type, and EV block are also flattened onto the `vehicle` payload object
+ * (same shape as routing). The `vehicle` block is omitted when `parameters.vehicle`
+ * is undefined.
+ *
  * @param {RoundTripParameters} parameters - User-provided round-trip calculation parameters
  * @param {Coordinates} waypoints - Resolved coordinate array for starting point [lon, lat]
- * @returns {RoundTripPayload} API-compatible request payload with transport, range, and route settings
+ * @returns {RoundTripPayload} API-compatible request payload with transport, range, route settings, and optional vehicle profile
  * @internal
  */
 function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coordinates): RoundTripPayload {
+  const v = parameters.vehicle;
+  // `vehicle.profile` (when provided) overrides the top-level `profile`.
+  const resolvedProfile = v?.profile ?? parameters.profile;
+  const safeType = sanitizeRoutingType(parameters.type, parameters.transport, resolvedProfile);
   return {
     transport: parameters.transport,
-    type: parameters.type,
+    type: safeType,
     waypoints: [waypoints],
     avoid: parameters.avoid,
-    profile: parameters.profile,
+    profile: resolvedProfile,
     alternatives: parameters.number_of_routes - 1,
     locale: parameters.locale,
     geometry: String(GeometryFormat.Enum.lineString),
@@ -64,6 +100,27 @@ function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coord
       range: parameters.range,
       random: parameters.random_seed,
     },
+    ...(v
+      ? {
+          vehicle: {
+            profile: v.profile,
+            mass: v.mass,
+            speed: v.speed,
+            fuel: v.fuel,
+            height: v.height,
+            length: v.length,
+            width: v.width,
+            axle: v.axle,
+            range: v.ev?.range,
+            departure_soc: v.ev?.departure_soc,
+            chargerArrival_soc: v.ev?.chargerArrival_soc,
+            chargerDeparture_soc: v.ev?.chargerDeparture_soc,
+            destination_soc: v.ev?.destination_soc,
+            charger_overhead: v.ev?.charger_overhead,
+            plate: v.plate,
+          },
+        }
+      : {}),
   };
 }
 

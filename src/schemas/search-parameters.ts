@@ -21,19 +21,29 @@ export const ReferenceLocationSchema = z
           .number()
           .min(GEO_LIMITS.LONGITUDE.MIN)
           .max(GEO_LIMITS.LONGITUDE.MAX)
-          .describe('Longitude coordinate'),
-        latitude: z.number().min(GEO_LIMITS.LATITUDE.MIN).max(GEO_LIMITS.LATITUDE.MAX).describe('Latitude coordinate'),
+          .describe('Longitude in decimal degrees, WGS84. Range -180 to 180. East is positive.'),
+        latitude: z
+          .number()
+          .min(GEO_LIMITS.LATITUDE.MIN)
+          .max(GEO_LIMITS.LATITUDE.MAX)
+          .describe('Latitude in decimal degrees, WGS84. Range -90 to 90. North is positive.'),
       })
       .optional()
       .describe(
-        'PREFERRED: Precise reference coordinates [longitude, latitude] for location context searches. \
-                Either this OR location_text must be provided.'
+        'Precise geographic anchor [longitude, latitude] used to bias and rank search results toward this point. ' +
+          'PREFERRED over location_text when known: produces more accurate, deterministic results. ' +
+          'Provide either this OR location_text (or both); at least one is required.'
       ),
 
-    location_text: z.string().optional().describe(
-      'Name of the city, county, or region to provide geographic context for the search. \
-                Either this OR coordinates must be provided.'
-    ),
+    location_text: z
+      .string()
+      .optional()
+      .describe(
+        'Free-text place name that scopes the search to a geographic area, e.g. "Paris", "California", "Germany". ' +
+          'Use city, region, or country names - NOT street addresses. ' +
+          'Provide either this OR coordinates (or both); at least one is required. ' +
+          'Prefer coordinates when known.'
+      ),
   })
   .refine((data) => data.coordinates !== undefined || data.location_text !== undefined, {
     message: "Either 'coordinates' or 'location_text' must be provided",
@@ -47,38 +57,60 @@ export const ReferenceLocationSchema = z
  * All searches require a text query and can be enhanced with additional filters.
  */
 export const SearchParametersSchema = z.object({
-  text: z.string().describe('Primary search query text (mandatory for all search types)'),
+  text: z
+    .string()
+    .describe(
+      'Primary search query. REQUIRED. ' +
+        'For target="pois": describe the POI (e.g. "gas station", "Italian restaurant", "Eiffel Tower"). ' +
+        'For target="addresses": full or partial street address (e.g. "10 Downing Street"). ' +
+        'For target="cities": city name (e.g. "Berlin").'
+    ),
 
   target: TargetType.describe(
-    "Type of result to return: 'pois' (Points of Interest), 'addresses' (street addresses), or 'cities' (city names). \
-              IMPORTANT: When searching for POIs (restaurants, shops, landmarks, etc.), \
-              you MUST set target to 'pois' AND provide at least one poi_category."
+    'Result type to return. One of: ' +
+      '"pois" (Points of Interest: businesses, landmarks, services), ' +
+      '"addresses" (street addresses and house numbers), ' +
+      '"cities" (city, town, or settlement names). ' +
+      'CRITICAL: when target="pois", you MUST also provide at least one entry in poi_categories.'
   ),
 
-  poi_categories: z.array(PoiCategoriesType).optional().describe(
-    "List of Point Of Interest categories matching the 'text' keyword. \
-                If omitted, 'text' will be used directly. In the best case, this list is not empty. \
-                Valid categories: 'gas_stations', 'parking', 'food&drink', 'accommodation', 'medical_services', \
-                'shopping' (e.g. shop, supermarket, mall, etc.), 'car_services', 'public_transport', \
-                'wiki', 'education', 'entertainment', 'public_services', 'geographic_area', 'business', \
-                'sightseeing', 'religious_places', 'roadside', 'sports', 'uncategorized', 'hydrants', \
-                'emergency_services_support', 'civil_emergency_infrastructure'"
-  ),
+  poi_categories: z
+    .array(PoiCategoriesType)
+    .optional()
+    .describe(
+      'POI category filters. REQUIRED when target="pois"; ignored otherwise. ' +
+        'Provide one or more values from this exact set: ' +
+        '"gas_stations", "parking", "food&drink", "accommodation", "medical_services", ' +
+        '"shopping" (shops, supermarkets, malls), "car_services", "public_transport", ' +
+        '"education", "entertainment", "public_services", "geographic_area", "business", ' +
+        '"sightseeing", "religious_places", "roadside", "sports", "uncategorized", "hydrants", ' +
+        '"emergency_services_support", "civil_emergency_infrastructure". ' +
+        'Pick the narrowest category that matches the user intent.'
+    ),
 
   reference_location: ReferenceLocationSchema.describe(
-    "Reference location for geographic context in searches. Must provide either 'coordinates' (preferred) \
-                or 'location_text' (city/region/country name)."
+    'Geographic context that biases and ranks the search. REQUIRED. ' +
+      'Provide coordinates (preferred, most accurate) and/or location_text (city/region/country). ' +
+      'Results closer or more relevant to this anchor rank higher.'
   ),
 
   locale: z
     .string()
     .default(SEARCH_DEFAULTS.LOCALE)
-    .describe("ISO 3166-1 language code for route instructions. Default 'en'"),
+    .describe(
+      'ISO 639-2 / ISO 639-3 language code for returned place names and address fields ' +
+        '(e.g. "en", "de", "fr", "ja"). Default "en".'
+    ),
 
-  limit: z.number().int().positive().default(SEARCH_DEFAULTS.LIMIT).describe(
-    'Maximum number of result locations to return (default: 5). Results are automatically \
-                ranked by relevance, with the most relevant locations appearing first.'
-  ),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .default(SEARCH_DEFAULTS.LIMIT)
+    .describe(
+      'Maximum number of results to return, ranked by relevance (best match first). ' +
+        'Positive integer. Default 5. Use a smaller value (1-3) when you only need the top match.'
+    ),
 });
 
 /**

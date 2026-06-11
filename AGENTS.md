@@ -363,7 +363,7 @@ export const SearchParametersSchema = z.object({
   poi_categories: z.array(PoiCategoriesType).optional().describe(
     "List of POI categories matching the 'text' keyword. \
     Valid categories: 'gas_stations', 'parking', 'food&drink', 'accommodation', \
-    'medical_services', 'shopping', 'car_services', 'public_transport', 'wiki', \
+    'medical_services', 'shopping', 'car_services', 'public_transport', \
     'education', 'entertainment', 'public_services', 'geographic_area', 'business', \
     'sightseeing', 'religious_places', 'sports', etc."
   ),

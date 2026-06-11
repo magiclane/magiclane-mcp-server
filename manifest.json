@@ -2,10 +2,10 @@
   "manifest_version": "0.3",
   "name": "magiclane-mcp-server",
   "display_name": "Magic Lane Maps MCP",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Geospatial MCP server providing location search, route planning, round-trip generation, isochrone reachability analysis, reverse geocoding, geofence management, and visual map rendering powered by Magic Lane's global mapping technology.",
   "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, bike, or foot, generate circular round-trips, compute time or distance-based reachability polygons (isochrones), convert coordinates back to addresses, create and query geographic boundaries (geofences), and render all results as visual PNG map images. Built on Magic Lane's routing engine and global map data.",
-  "icon": "./docs/images/icon.png",
+  "icon": "./docs/images/magiclane-icon.png",
   "screenshots": [
     "./docs/images/route.png",
     "./docs/images/isochrone.png",
@@ -40,7 +40,7 @@
     },
     {
       "name": "isochrone_calculator",
-      "description": "Generate isochrone polygons — geographic areas reachable within a given time (seconds) or distance (meters) from a starting point. Accepts coordinates or a place name as origin. Supports car, bicycle, and pedestrian transport modes. Useful for catchment-area analysis and service-zone mapping."
+      "description": "Generate isochrone polygons, geographic areas reachable within a given time (seconds) or distance (meters) from a starting point. Accepts coordinates or a place name as origin. Supports car, bicycle, and pedestrian transport modes. Useful for catchment-area analysis and service-zone mapping."
     },
     {
       "name": "reverse_geocode",

@@ -127,6 +127,7 @@ describe('Routing Parameters Schema', () => {
       },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'Gas Station',
@@ -137,11 +138,11 @@ describe('Routing Parameters Schema', () => {
               limit: 1,
             },
           },
-          location_preference: 'midpoint of the route',
-          max_deviation: 300,
-          is_mandatory: true,
+          location_poi_preference: 'midpoint of the route',
+          max_poi_deviation: 300,
         },
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'Restaurant',
@@ -152,9 +153,8 @@ describe('Routing Parameters Schema', () => {
               limit: 1,
             },
           },
-          location_preference: 'no matter',
-          max_deviation: 500,
-          is_mandatory: true,
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
         },
       ],
     };
@@ -164,7 +164,7 @@ describe('Routing Parameters Schema', () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.intermediate_waypoints).toHaveLength(2);
-      expect(result.data.intermediate_waypoints[0].max_deviation).toBe(300);
+      expect(result.data.intermediate_waypoints[0].max_poi_deviation).toBe(300);
       expect(result.data.intermediate_waypoints[1].waypoint.location).toBeDefined();
       expect(result.data.intermediate_waypoints[1].waypoint.location?.poi_categories).toHaveLength(1);
     }

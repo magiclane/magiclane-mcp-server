@@ -23,62 +23,108 @@ import { z } from 'zod';
  */
 export const RoutingParametersSchema = z.object({
   transport: TransportType.default(ROUTING_DEFAULTS.TRANSPORT).describe(
-    "Mode of transport for routing. Options are: 'car', 'lorry'/'truck', 'pedestrian', 'bike', \
-              'public' for public transport"
+    'Transport mode used to compute the route. Exactly one of: ' +
+      '"car" (passenger car, default; supports type="fastest"|"shortest"|"scenic"), ' +
+      '"lorry" or "truck" (heavy goods vehicle — set the `vehicle` field with dimensions/weight; ' +
+      'supports type="fastest"|"shortest"|"scenic"), ' +
+      '"pedestrian" (walking; supports type="fastest"|"shortest"|"scenic"), ' +
+      '"bike" (bicycle — use `fitness_factor` and `vehicle.profile`; supports type="fastest"|"shortest"; ' +
+      'type="economic" REQUIRES an eBike `vehicle.profile` (pedelec/spedelec variant); type="scenic" is NOT supported), ' +
+      '"public" (public transport: bus/train/tram; supports type="fastest"|"shortest").'
   ),
 
   type: RoutingType.default(ROUTING_DEFAULTS.TYPE).describe(
-    "Route optimization strategy: 'fastest', 'shortest', 'economic', or 'scenic'"
+    'Route optimization objective. Exactly one of: ' +
+      '"fastest" (minimize travel time, default; valid for all transport modes). ' +
+      '"shortest" (minimize distance; valid for all transport modes). ' +
+      '"economic" (minimize energy use; VALID ONLY for e-bikes — requires transport="bike" AND ' +
+      '`vehicle.profile` set to one of the eBike sub-profiles: ' +
+      '"road_pedelec", "cross_pedelec", "city_pedelec", "mountain_pedelec" ' +
+      '(or the "_spedelec" 45 km/h variants). Do NOT use for cars, trucks, regular bikes, or pedestrians). ' +
+      '"scenic" (prefer scenic roads at the cost of travel time; valid for car, truck/lorry, and pedestrian. ' +
+      'NOT valid for transport="bike" — bicycle routing has no scenic cost model. Use "fastest" for bikes ' +
+      'and tune `fitness_factor`/`vehicle.profile` instead).'
   ),
 
   origin: WaypointLocationSchema.describe(
-    'Starting point: coordinates [longitude, latitude] or search by address/name'
+    'Route start point. Provide `coordinates` (longitude, latitude) when known - preferred for accuracy. ' +
+      'Otherwise provide `location` to resolve the start from a place name or address.'
   ),
 
   destination: WaypointLocationSchema.describe(
-    'End point: coordinates [longitude, latitude] or search by address/name'
+    'Route end point. Provide `coordinates` (longitude, latitude) when known - preferred for accuracy. ' +
+      'Otherwise provide `location` to resolve the end from a place name or address.'
   ),
 
   avoid: z
     .array(AvoidableFeature)
     .default(ROUTING_DEFAULTS.AVOID as [])
     .describe(
-      "List of route elements to avoid. Examples include 'highway', 'toll', 'ferry', 'unpaved', \
-              'turnaround', 'traffic', 'roadblocks'"
+      'Road features to exclude from the route. Array of zero or more of: ' +
+        '"highway" (motorways), "toll" (toll roads), "ferry", "unpaved" (dirt/gravel), ' +
+        '"turnaround" (U-turns), "traffic" (heavy-traffic segments), "roadblocks" (closures). ' +
+        'Empty array (default) means avoid nothing. Adding entries may significantly increase travel time or fail to find a route.'
     ),
 
   details: DetailsLevel.default(ROUTING_DEFAULTS.DETAILS_LEVEL).describe(
-    "Level of detail in route response: 'full' - path and instructions, 'path' - path only, \
-               'timedistance' - time and distance only"
+    'Response verbosity. Exactly one of: ' +
+      '"full": geometry + turn-by-turn instructions (default; use when guiding the user). ' +
+      '"path": geometry only, no instructions (use for map rendering). ' +
+      '"timedistance": only total time and distance (smallest response; use for ETAs).'
   ),
 
-  number_of_routes: z.number().default(ROUTING_DEFAULTS.NUMBER_OF_ROUTES).describe(
-    'Number of routes to return. Minimum 1 and maximum 3 for car/truck/bike, maximum 11 \
-              for public transport, including the recommended option and alternative routes'
-  ),
+  number_of_routes: z
+    .number()
+    .default(ROUTING_DEFAULTS.NUMBER_OF_ROUTES)
+    .describe(
+      'Number of route alternatives to return, including the recommended primary route. ' +
+        'Range: 1-3 for car/truck/bike/pedestrian; 1-11 for transport="public". Default 1. ' +
+        'Use >1 only when the user explicitly wants alternatives.'
+    ),
 
-  fitness_factor: z.number().default(ROUTING_DEFAULTS.FITNESS_FACTOR).describe(
-    'Fitness factor for bike and pedestrian routing, value between [0.0 - 1.0] \
-              which affects route selection based on physical difficulty and terrain'
-  ),
+  fitness_factor: z
+    .number()
+    .default(ROUTING_DEFAULTS.FITNESS_FACTOR)
+    .describe(
+      'Effort tolerance for bike and pedestrian routing, in [0.0, 1.0]. ' +
+        '0.0 = avoid steep climbs and long routes (low fitness); ' +
+        '1.0 = accept steep/hard terrain (high fitness). Default 0.5. ' +
+        'Ignored for car/truck/public.'
+    ),
 
-  intermediate_waypoints: z.array(RoutingStopParametersSchema).default([]).describe(
-    'Ordered list of intermediate waypoints along the route, excluding the start and end points. \
-              The order is important and follows the specified preferences'
-  ),
+  intermediate_waypoints: z
+    .array(RoutingStopParametersSchema)
+    .default([])
+    .describe(
+      'Ordered list of stops between origin and destination, excluding origin and destination themselves. ' +
+        'Order in the array defines visit order for fixed stops. ' +
+        'Each entry has a `type` discriminator - see RoutingStopParametersSchema for the per-type rules ' +
+        '("coordinates", "address", "reference_poi", or "along_route_poi"). ' +
+        'Default empty array (no intermediate stops).'
+    ),
 
   emergency: z
     .boolean()
     .default(ROUTING_DEFAULTS.EMERGENCY)
-    .describe('Emergency vehicle routing mode, certain traffic restrictions for emergency, default false'),
+    .describe(
+      'Enable emergency-vehicle routing. When true, the engine relaxes certain traffic restrictions ' +
+        '(e.g. one-way streets, restricted zones) that apply to emergency services. Default false. ' +
+        'Set to true ONLY for ambulance/fire/police use cases.'
+    ),
 
   locale: z
     .string()
     .default(ROUTING_DEFAULTS.LOCALE)
-    .describe("ISO 3166-1 language code for route instructions. Default 'en'"),
+    .describe(
+      'ISO 639-2 / ISO 639-3 language code for turn-by-turn instruction text (e.g. "en", "de", "fr", "es"). ' +
+        'Default "en". Does not affect routing, only instruction language.'
+    ),
 
   vehicle: VehicleSpecSchema.optional().describe(
-    'Vehicle characteristics including dimensions, weight, fuel type, and EV-specific parameters for accurate routing'
+    'Vehicle profile used for restrictions and energy modelling. ' +
+      'REQUIRED for transport="truck"/"lorry" (dimensions/weight to avoid restricted roads). ' +
+      'REQUIRED for electric vehicles (set `vehicle.fuel="electric"` and `vehicle.ev` for charging-aware routing). ' +
+      'OPTIONAL for car/bike/pedestrian - defaults apply if omitted.'
   ),
 });
 

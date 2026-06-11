@@ -28,7 +28,7 @@ const RESOURCE_URI = 'ui://magiclane/interactive-map.html';
  * from the MagicLane API, and loading font glyphs from MapLibre demo tiles.
  */
 // MapLibre GL JS fetches MVT tiles via XHR (connect-src) from api.magiclane.net.
-// The auth token is embedded in the tile URL server-side — not exposed as a tool arg.
+// The auth token is embedded in the tile URL server-side - not exposed as a tool arg.
 const CSP_META = {
   ui: {
     csp: {
@@ -88,7 +88,7 @@ export class InteractiveMapTool extends BaseTool<typeof InteractiveMapParameters
   installTo(server: McpServer): RegisteredTool {
     this.server = server;
 
-    // Create the UI resource handle — URI is the single source of truth.
+    // Create the UI resource handle - URI is the single source of truth.
     const widgetUI = createUIResource({
       uri: RESOURCE_URI,
       content: { type: 'rawHtml', htmlString: '' },

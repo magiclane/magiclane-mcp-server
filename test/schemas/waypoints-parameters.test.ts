@@ -81,6 +81,7 @@ describe('WaypointLocationSchema', () => {
 describe('RoutingStopParametersSchema', () => {
   it('should validate valid stop parameters', () => {
     const validStopParams = {
+      type: 'along_route_poi',
       waypoint: {
         location: {
           text: "McDonald's",
@@ -89,9 +90,8 @@ describe('RoutingStopParametersSchema', () => {
           poi_categories: ['food&drink'],
         },
       },
-      location_preference: 'midpoint of the route',
-      max_deviation: 800,
-      is_mandatory: true,
+      location_poi_preference: 'midpoint of the route',
+      max_poi_deviation: 800,
     };
 
     const result = RoutingStopParametersSchema.safeParse(validStopParams);
@@ -100,6 +100,7 @@ describe('RoutingStopParametersSchema', () => {
 
   it('should apply default values correctly', () => {
     const minimalParams = {
+      type: 'along_route_poi',
       waypoint: {
         location: {
           text: 'Gas Station',
@@ -114,18 +115,18 @@ describe('RoutingStopParametersSchema', () => {
 
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.data.location_preference).toBe('no matter');
-      expect(result.data.max_deviation).toBe(500);
-      expect(result.data.is_mandatory).toBe(true);
+      expect(result.data.location_poi_preference).toBe('no matter');
+      expect(result.data.max_poi_deviation).toBe(1000);
     }
   });
 
-  it('should reject invalid location preference', () => {
+  it('should reject invalid location POI preference', () => {
     const invalidPreference = {
+      type: 'coordinates',
       waypoint: {
         coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
-      location_preference: 'somewhere_random',
+      location_poi_preference: 'somewhere_random',
     };
 
     const result = RoutingStopParametersSchema.safeParse(invalidPreference);
@@ -134,10 +135,11 @@ describe('RoutingStopParametersSchema', () => {
 
   it('should reject negative max_deviation', () => {
     const invalidDeviation = {
+      type: 'coordinates',
       waypoint: {
         coordinates: { longitude: 2.3522, latitude: 48.8566 },
       },
-      max_deviation: -100,
+      max_poi_deviation: -100,
     };
 
     const result = RoutingStopParametersSchema.safeParse(invalidDeviation);

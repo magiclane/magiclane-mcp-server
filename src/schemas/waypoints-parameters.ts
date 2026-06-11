@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { StopPreference } from '../types/enums.js';
+import { StopPreference, WaypointType } from '../types/enums.js';
 import { SearchParametersSchema } from './search-parameters.js';
 import { GEO_LIMITS, ROUTING_DEFAULTS, WAYPOINT_DEFAULTS } from '../config/constants.js';
 
@@ -25,19 +25,25 @@ export const WaypointLocationSchema = z
           .number()
           .min(GEO_LIMITS.LONGITUDE.MIN)
           .max(GEO_LIMITS.LONGITUDE.MAX)
-          .describe('Longitude coordinate'),
-        latitude: z.number().min(GEO_LIMITS.LATITUDE.MIN).max(GEO_LIMITS.LATITUDE.MAX).describe('Latitude coordinate'),
+          .describe('Longitude in decimal degrees, WGS84. Range -180 to 180. East is positive.'),
+        latitude: z
+          .number()
+          .min(GEO_LIMITS.LATITUDE.MIN)
+          .max(GEO_LIMITS.LATITUDE.MAX)
+          .describe('Latitude in decimal degrees, WGS84. Range -90 to 90. North is positive.'),
       })
       .optional()
       .describe(
-        'Precise waypoint coordinates [longitude, latitude]. \
-               Longitude must be between -180 and 180, latitude must be between -90 and 90. \
-               Either this OR location must be provided.'
+        'Exact waypoint position [longitude, latitude] in WGS84. ' +
+          'PREFER this over location when coordinates are known - no search step is required, results are deterministic. ' +
+          'Provide either this OR location (or both); at least one is required.'
       ),
 
     location: SearchParametersSchema.optional().describe(
-      'Location search parameters for finding the waypoint by name or address. \
-               Either this OR coordinates must be provided.'
+      'Search parameters to resolve the waypoint from a place name, address, or POI query. ' +
+        'Use when the exact coordinates are not known. ' +
+        'The first ranked search result becomes the waypoint. ' +
+        'Provide either this OR coordinates (or both); at least one is required.'
     ),
   })
   .refine((data) => data.coordinates !== undefined || data.location !== undefined, {
@@ -50,28 +56,61 @@ export const WaypointLocationSchema = z
  *
  * Defines parameters for waypoints along a route, including location specification,
  * placement preferences, mandatory classification, and deviation constraints.
- * Enables flexible route optimization with customizable stop requirements.
+ * The `waypoint` field accepts each of the three explicit stop shapes
+ * enumerated in `StopWaypointSchema`. POI stops additionally support
+ * optional positional constraints (distance / duration windows and an
+ * `after_stop_id` ordering reference) - see fields below.
  */
 export const RoutingStopParametersSchema = z.object({
+  type: WaypointType.describe(
+    'Discriminator for the stop shape. One of: ' +
+      '"coordinates": fixed point given by longitude/latitude (no search). ' +
+      '"address": resolved from a free-text place/address query via `waypoint.location`. ' +
+      '"reference_poi": POI resolved near a reference location via `waypoint.location` (target="pois"). ' +
+      '"along_route_poi": POI category search performed along the calculated route corridor. ' +
+      'Choose "along_route_poi" when the user wants a flexible stop (e.g. "a gas station on the way"). ' +
+      'Choose "coordinates" or "address" when the stop is a fixed place.'
+  ),
+
   waypoint: WaypointLocationSchema.describe(
-    'Location specification for the routing stop, can be address, coordinates, or POI category'
+    'Stop location. Shape MUST match `type`: ' +
+      'type="coordinates" → set `waypoint.coordinates` (longitude, latitude); `location` is unused. ' +
+      'type="address" → set `waypoint.location` with the address text and a matching `reference_location` for geographic context. ' +
+      'type="reference_poi" → set `waypoint.location` with target="pois" and at least one `poi_categories` entry, ' +
+      'plus a `reference_location` near which to search. ' +
+      'type="along_route_poi" → set `waypoint.location` with target="pois" and at least one `poi_categories` entry; ' +
+      'the POI search runs along the route within `max_poi_deviation` meters and is steered by `location_poi_preference`.'
   ),
 
-  location_preference: StopPreference.default(WAYPOINT_DEFAULTS.STOP_PREFERENCE).describe(
-    "The preferred stop location along the route can be specified as: 'close to destination', 'close to departure', \
-              'midpoint of the route', 'static location' or 'no matter'. Use 'close to departure' if is urgent."
-  ),
-
-  is_mandatory: z
-    .boolean()
-    .default(WAYPOINT_DEFAULTS.IS_MANDATORY)
-    .describe('Mandatory stop classification flag, specify if the stop is mandatory along the route or optional'),
-
-  max_deviation: z
+  max_poi_deviation: z
     .number()
     .positive()
     .default(ROUTING_DEFAULTS.MAX_DEVIATION_METERS)
-    .describe('Maximum allowed deviation in meters from the route to include this stop. Default is 500 meters.'),
+    .describe(
+      'Maximum perpendicular distance in METERS from the route polyline to consider POI candidates. ' +
+        'Applies ONLY to type="along_route_poi"; ignored for "coordinates", "address", and "reference_poi" stops. ' +
+        'Default 1000 m. Increase (e.g. 5000-20000) for sparse rural areas or accommodation searches; ' +
+        'decrease (e.g. 200-500) to stay close to the route for quick stops like gas stations.'
+    ),
+
+  location_poi_preference: StopPreference.default(WAYPOINT_DEFAULTS.STOP_PREFERENCE).describe(
+    'Placement hint that steers WHERE along the route to look for the POI. ' +
+      'Applies ONLY to type="along_route_poi". Exactly one of: ' +
+      '"based on reference location": search near `waypoint.location.reference_location`; use when the user specifies a city/area. ' +
+      '"midpoint of the route": pick a POI roughly at the route midpoint; use for lunch/rest stops on long drives. ' +
+      '"after some distance from departure": pick a POI past `location_poi_distance` meters; REQUIRES `location_poi_distance`. ' +
+      '"no matter": no positional bias; use the first reasonable match (default).'
+  ),
+
+  location_poi_distance: z
+    .number()
+    .positive()
+    .optional()
+    .describe(
+      'Numeric placement hint, interpreted based on `location_poi_preference`: ' +
+        'when preference="after some distance from departure" → distance in METERS from departure. ' +
+        'Ignored for all other preferences. REQUIRED when those two preferences are used.'
+    ),
 });
 
 /**

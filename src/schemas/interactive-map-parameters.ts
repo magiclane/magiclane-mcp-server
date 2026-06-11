@@ -17,9 +17,12 @@ import { InteractiveMapDisplayType } from '../types/enums.js';
  */
 export const LocationDisplayParametersSchema = z.object({
   referenceLocation: WaypointLocationSchema.describe(
-    'Reference location for map rendering, specified as coordinates or place name/address'
+    'Point to display on the interactive map. Provide `coordinates` (preferred) or `location` to resolve from text.'
   ),
-  label: z.string().optional().describe('Optional label to display on the map center'),
+  label: z
+    .string()
+    .optional()
+    .describe('Optional text label shown next to the center marker (e.g. the place name). Omit for an unlabeled pin.'),
 });
 
 /**
@@ -31,12 +34,12 @@ export const LocationDisplayParametersSchema = z.object({
  */
 export const InteractiveMapParametersSchema = z.object({
   display_type: InteractiveMapDisplayType.describe(
-    'Type of data to display on the interactive map:\n' +
-      '- "location": Show a single location with optional label marker (default)\n' +
-      '- "routing": Display a route between origin and destination with stops\n' +
-      '- "isochrone": Show reachability area from a departure point\n' +
-      '- "round_trip": Display a circular route from a departure point\n' +
-      '- "search_results": Show POI/address search results as markers'
+    'What to show on the interactive map. Exactly one of: ' +
+      '"location": single point with optional label (default; use LocationDisplayParametersSchema). ' +
+      '"routing": calculated route with origin/destination/stops (use RoutingParametersSchema). ' +
+      '"isochrone": reachability polygon from a departure point (use IsochroneParametersSchema). ' +
+      '"round_trip": circular loop from a departure point (use RoundTripParametersSchema). ' +
+      '"search_results": POI/address search results as markers (use SearchParametersSchema).'
   ),
 
   zoom: z
@@ -45,7 +48,8 @@ export const InteractiveMapParametersSchema = z.object({
     .max(16)
     .default(12)
     .describe(
-      'Map zoom level (0 = world view, 16 = city level). Default: 12. Ignored when display_type is routing, isochrone, or round_trip (auto-fitted to data bounds).'
+      'Initial map zoom level in [0, 16]. 0 = whole world, 8 = country, 12 = city (default), 14 = neighborhood, 16 = street. ' +
+        'IGNORED when display_type is "routing", "isochrone", or "round_trip" - those auto-fit to data bounds.'
     ),
 
   parameters: z
@@ -57,12 +61,10 @@ export const InteractiveMapParametersSchema = z.object({
       SearchParametersSchema,
     ])
     .describe(
-      'Parameters for the selected display_type. MUST match the display_type:\n' +
-        '- Use LocationDisplayParametersSchema when display_type is "location"\n' +
-        '- Use RoutingParametersSchema when display_type is "routing"\n' +
-        '- Use IsochroneParametersSchema when display_type is "isochrone"\n' +
-        '- Use RoundTripParametersSchema when display_type is "round_trip"\n' +
-        '- Use SearchParametersSchema when display_type is "search_results"'
+      'Parameters for the chosen `display_type`. Shape MUST match `display_type`: ' +
+        '"location": LocationDisplayParametersSchema; "routing": RoutingParametersSchema; ' +
+        '"isochrone": IsochroneParametersSchema; "round_trip": RoundTripParametersSchema; ' +
+        '"search_results": SearchParametersSchema.'
     ),
 });
 

@@ -135,9 +135,10 @@ describe('API Integration Tests', () => {
               limit: 5,
             },
           },
-          location_preference: 'no matter' as const,
+          type: 'along_route_poi' as const,
+          location_poi_preference: 'no matter' as const,
           is_mandatory: true,
-          max_deviation: 10000,
+          max_poi_deviation: 10000,
         },
         {
           waypoint: {
@@ -152,11 +153,13 @@ describe('API Integration Tests', () => {
               limit: 3,
             },
           },
-          location_preference: 'close to departure' as const,
+          type: 'along_route_poi' as const,
+          location_poi_preference: 'no matter' as const,
           is_mandatory: false,
-          max_deviation: 5000,
+          max_poi_deviation: 5000,
         },
         {
+          type: 'along_route_poi' as const,
           waypoint: {
             location: {
               text: 'gas station',
@@ -169,9 +172,9 @@ describe('API Integration Tests', () => {
               limit: 3,
             },
           },
-          location_preference: 'close to destination' as const,
+          location_poi_preference: 'no matter' as const,
           is_mandatory: false,
-          max_deviation: 5000,
+          max_poi_deviation: 5000,
         },
       ],
     };
@@ -567,5 +570,67 @@ describe('API Integration Tests', () => {
     expect(result).toHaveProperty('error');
     expect((result as any).error).toContain('HTTP 400 Bad Request');
     expect((result as any).status_code).toBe(400);
+  });
+
+  it('should route Paris to Marseille with a restaurant stop at the midpoint', async () => {
+    const routingParams = {
+      transport: 'car' as const,
+      type: 'fastest' as const,
+      origin: {
+        location: {
+          reference_location: { location_text: 'Italy' },
+          target: 'cities' as const,
+          text: 'Rome, Italy',
+          locale: 'en',
+          limit: 1,
+        },
+      },
+      destination: {
+        location: {
+          reference_location: { location_text: 'Italy' },
+          target: 'cities' as const,
+          text: 'Milan, Italy',
+          locale: 'en',
+          limit: 1,
+        },
+      },
+      intermediate_waypoints: [
+        {
+          type: 'along_route_poi' as const,
+          location_poi_preference: 'after some distance from departure' as const,
+          location_poi_distance: 100000, // 100 km
+          max_poi_deviation: 5000, // 5 km
+          waypoint: {
+            location: {
+              poi_categories: ['gas_stations'] as any[],
+              reference_location: { location_text: 'Italy' },
+              target: 'pois' as const,
+              text: 'restaurant',
+              locale: 'en',
+              limit: 5,
+            },
+          },
+        },
+      ],
+      details: 'full' as const,
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(routingParams);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    expect(routingResponse.waypoints).toBeDefined();
+    // origin + at least one restaurant stop + destination
+    expect((routingResponse.waypoints as any[]).length).toBeGreaterThanOrEqual(3);
+    expect(routingResponse.time).toBeGreaterThan(0);
+    expect(routingResponse.distance).toBeGreaterThan(0);
+    // Paris–Marseille is ~775 km; with a detour the distance should be in a reasonable range
+    expect(routingResponse.distance).toBeGreaterThan(600);
+    expect(routingResponse.distance).toBeLessThan(1200);
   });
 });

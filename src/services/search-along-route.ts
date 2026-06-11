@@ -9,8 +9,9 @@ import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/reque
 import { orderStopsViaVRPOptimization } from '../services/stop-optimization.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
-import { TargetType } from '../types/enums.js';
-import { API_ENDPOINTS } from '../config/constants.js';
+import { StopPreference, TargetType, WaypointType } from '../types/enums.js';
+import { API_ENDPOINTS, SEARCH_ALONG_ROUTE_CONFIG } from '../config/constants.js';
+import { extractSubPolyline } from '../utils/polyline.js';
 
 /** Search along route API request payload structure */
 interface SearchAlongRoutePayload {
@@ -27,15 +28,10 @@ interface SearchAlongRoutePayload {
 /**
  * Builds search-along-route API request payload.
  *
- * Transforms internal search parameters into the JSON payload format
- * expected by the MagicLane location search API, including polyline
- * constraints and search radius specifications.
- *
  * @param {SearchParameters} parameters - Search parameters including text, categories, and location
  * @param {string} polyline - Encoded route polyline for spatial constraint
  * @param {number} maxDeviation - Maximum search radius in meters from the route
  * @returns {SearchAlongRoutePayload} Formatted JSON payload for the API request
- * @internal
  */
 function buildSearchAlongRoutePayload(
   parameters: SearchParameters,
@@ -50,39 +46,103 @@ function buildSearchAlongRoutePayload(
       polyline: polyline,
       radius: maxDeviation,
     },
-    limit: 5,
+    limit: SEARCH_ALONG_ROUTE_CONFIG.RESULT_LIMIT,
   };
 }
 
 /**
- * Searches for POIs along a route based on specified parameters.
+ * Computes the target distance along the route for a stop based on its preference.
  *
- * Performs location search within a specified distance from a route polyline,
- * with automatic fallback to expanded search radius if no results are found.
- * Returns waypoint responses or error information.
+ * @param {StopRoutingParameters} stop - Stop parameters with placement preference
+ * @param {number} routeDistance - Total route distance in meters
+ * @param {number} cumulativeDistance - Current cumulative distance from prior stops
+ * @returns {number} Target distance in meters along the route
+ */
+function computeTargetDistance(stop: StopRoutingParameters, routeDistance: number, cumulativeDistance: number): number {
+  if (stop.location_poi_preference === StopPreference.Enum['midpoint of the route']) {
+    return routeDistance * 0.45;
+  }
+
+  if (stop.location_poi_preference === StopPreference.Enum['after some distance from departure']) {
+    return stop.location_poi_distance || cumulativeDistance;
+  }
+
+  return cumulativeDistance;
+}
+
+/**
+ * Searches for POIs within a distance window along a route.
  *
- * @param {StopRoutingParameters} searchParam - Stop routing parameters including location and deviation limits
- * @param {string} polyline - Encoded route polyline string for spatial constraint
- * @returns {Promise<WaypointResponse[] | ErrorResponse>} Promise resolving to waypoint array or error response
+ * Extracts a sub-polyline around the target distance and searches within it.
+ * If no results are found, progressively widens the search window before
+ * falling back to the full polyline with expanded radius.
+ *
+ * @param {StopRoutingParameters} searchParam - Stop routing parameters
+ * @param {string} routePolyline - Full encoded route polyline
+ * @param {number} routeDistance - Total route distance in meters
+ * @param {number} targetDistance - Target distance along the route in meters
+ * @returns {Promise<WaypointResponse[] | ErrorResponse>} Waypoint array or error
  */
 async function searchPointsOfInterestAlongRoute(
   searchParam: StopRoutingParameters,
-  polyline: string
+  routePolyline: string,
+  routeDistance: number,
+  targetDistance: number
 ): Promise<WaypointResponse[] | ErrorResponse> {
   if (!searchParam.waypoint.location) {
     return createErrorResponse('Invalid search parameters: Missing location information.', 400);
   }
 
-  let payload = buildSearchAlongRoutePayload(searchParam.waypoint.location, polyline, searchParam.max_deviation);
+  const hasTargetPreference =
+    searchParam.location_poi_preference === StopPreference.Enum['midpoint of the route'] ||
+    searchParam.location_poi_preference === StopPreference.Enum['after some distance from departure'];
+
+  if (hasTargetPreference && routeDistance > 0) {
+    const initialWindow = routeDistance * SEARCH_ALONG_ROUTE_CONFIG.WINDOW_RATIO;
+    const searchPolyline = extractSubPolyline(
+      routePolyline,
+      targetDistance - initialWindow,
+      targetDistance + initialWindow
+    );
+
+    let payload = buildSearchAlongRoutePayload(
+      searchParam.waypoint.location,
+      searchPolyline,
+      searchParam.max_poi_deviation
+    );
+    let response = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
+    if (!isErrorResponse(response) && Array.isArray(response.results) && response.results.length > 0) {
+      return response.results;
+    }
+
+    const widerWindow = routeDistance * SEARCH_ALONG_ROUTE_CONFIG.FALLBACK_WINDOW_RATIO;
+    const widerPolyline = extractSubPolyline(routePolyline, targetDistance - widerWindow, targetDistance + widerWindow);
+
+    payload = buildSearchAlongRoutePayload(searchParam.waypoint.location, widerPolyline, searchParam.max_poi_deviation);
+    response = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
+    if (!isErrorResponse(response) && Array.isArray(response.results) && response.results.length > 0) {
+      return response.results;
+    }
+  }
+
+  // Full-polyline search (for "no matter" preference, or as final fallback)
+  let payload = buildSearchAlongRoutePayload(
+    searchParam.waypoint.location,
+    routePolyline,
+    searchParam.max_poi_deviation
+  );
   let searchResponseData = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
 
-  // Fallback: Expand search radius if no results found
   if (
     isErrorResponse(searchResponseData) ||
     !Array.isArray(searchResponseData.results) ||
     searchResponseData.results.length === 0
   ) {
-    payload = buildSearchAlongRoutePayload(searchParam.waypoint.location, polyline, 5000);
+    payload = buildSearchAlongRoutePayload(
+      searchParam.waypoint.location,
+      routePolyline,
+      SEARCH_ALONG_ROUTE_CONFIG.FALLBACK_EXPANDED_RADIUS
+    );
     searchResponseData = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
   }
 
@@ -104,10 +164,6 @@ async function searchPointsOfInterestAlongRoute(
 /**
  * Selects the optimal waypoint candidate based on distance criteria.
  *
- * Evaluates search results to find the optimal stop that satisfies distance
- * requirements, preferring stops that are positioned after a minimum distance
- * threshold along the route.
- *
  * @param {WaypointResponse[]} candidateStops - Array of potential waypoint candidates from search
  * @param {number} minimumDistance - Minimum distance threshold for stop placement
  * @returns {WaypointResponse} Selected waypoint that best meets the criteria
@@ -128,12 +184,14 @@ function selectOptimalWaypointCandidate(candidateStops: WaypointResponse[], mini
  *
  * @param {StopRoutingParameters[]} intermediateStopParameters - Array of stop parameters defining search criteria
  * @param {string} routePolyline - Encoded route polyline for spatial constraints
+ * @param {number} routeDistance - Total route distance in meters
  * @param {WaypointResponse[]} waypoints - Existing waypoints for route optimization context
  * @returns {Promise<WaypointResponse[] | ErrorResponse>} Promise resolving to optimized array of waypoint stops
  */
 export async function getStopsAlongRouteSearch(
   intermediateStopParameters: StopRoutingParameters[],
   routePolyline: string,
+  routeDistance: number,
   waypoints: WaypointResponse[]
 ): Promise<WaypointResponse[] | ErrorResponse> {
   const optimizedStops: WaypointResponse[] = [];
@@ -141,6 +199,7 @@ export async function getStopsAlongRouteSearch(
   let cumulativeDistance = 0;
   for (const intermediatePoint of intermediateStopParameters) {
     if (
+      intermediatePoint.type !== WaypointType.Enum['along_route_poi'] ||
       !intermediatePoint.waypoint ||
       (intermediatePoint.waypoint.location?.target === TargetType.Enum.pois &&
         !intermediatePoint.waypoint.location?.poi_categories)
@@ -148,8 +207,24 @@ export async function getStopsAlongRouteSearch(
       continue;
     }
 
-    const stopsInfo = await searchPointsOfInterestAlongRoute(intermediatePoint, routePolyline);
+    const targetDistance = computeTargetDistance(intermediatePoint, routeDistance, cumulativeDistance);
+
+    const stopsInfo = await searchPointsOfInterestAlongRoute(
+      intermediatePoint,
+      routePolyline,
+      routeDistance,
+      targetDistance
+    );
+
     if (!isErrorResponse(stopsInfo)) {
+      if (intermediatePoint.location_poi_preference === StopPreference.Enum['midpoint of the route']) {
+        cumulativeDistance = routeDistance * 0.45;
+      } else if (
+        intermediatePoint.location_poi_preference === StopPreference.Enum['after some distance from departure']
+      ) {
+        cumulativeDistance = intermediatePoint.location_poi_distance || cumulativeDistance;
+      }
+
       const selectedStop = selectOptimalWaypointCandidate(stopsInfo, cumulativeDistance);
       optimizedStops.push(selectedStop);
       cumulativeDistance = Math.max(cumulativeDistance, selectedStop.distance || 0);

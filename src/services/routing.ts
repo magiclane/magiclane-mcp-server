@@ -11,14 +11,15 @@ import type {
   RoutingResult,
 } from '../schemas/routing-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
+import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { getStopsAlongRouteSearch } from './search-along-route.js';
 import { getFirstSearchResult } from './search.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse } from '../types/index.js';
 import { getRenderedPath } from './static-map-render.js';
 import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
-import { API_ENDPOINTS, ROUTING_DEFAULTS } from '../config/constants.js';
-import type { GeometryFormat } from '../types/enums.js';
+import { API_ENDPOINTS } from '../config/constants.js';
+import { WaypointType, type GeometryFormat } from '../types/enums.js';
 import type { z } from 'zod';
 
 /** API request payload structure */
@@ -70,9 +71,10 @@ function buildRoutingPayload(
   waypoints: WaypointResponse[],
   geometryFormat: z.infer<typeof GeometryFormat>
 ): RoutingPayload {
+  const safeType = sanitizeRoutingType(parameters.type, parameters.transport, parameters.vehicle?.profile);
   return {
     transport: parameters.transport,
-    type: parameters.type,
+    type: safeType,
     waypoints: waypoints.map((waypoint) => waypoint.coordinates),
     avoid: parameters.avoid,
     alternatives:
@@ -88,7 +90,7 @@ function buildRoutingPayload(
       mass: parameters.vehicle?.mass,
       speed: parameters.vehicle?.speed,
       fuel: parameters.vehicle?.fuel,
-      charger_ports: [ROUTING_DEFAULTS.CHARGER_PORT],
+      charger_ports: parameters.vehicle?.ev?.charger_ports,
       height: parameters.vehicle?.height,
       length: parameters.vehicle?.length,
       width: parameters.vehicle?.width,
@@ -113,7 +115,7 @@ function buildRoutingPayload(
  * @param {RoutingParameters} routingParams - The routing parameters containing locations and coordinates
  * @returns {Promise<WaypointResponse[] | ErrorResponse>} Array of resolved waypoints or error
  */
-async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointResponse[] | ErrorResponse> {
+async function getStaticWaypoints(routingParams: RoutingParameters): Promise<WaypointResponse[] | ErrorResponse> {
   const waypoints: WaypointResponse[] = [];
   const referenceLocationMap: Record<string, Coordinates> = {};
 
@@ -132,13 +134,31 @@ async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointR
     }
   } else {
     const coordinates = routingParams.origin.coordinates;
-    waypoints.push({ coordinates: [coordinates.longitude, coordinates.latitude] } as WaypointResponse);
+    waypoints.push({
+      coordinates: [coordinates.longitude, coordinates.latitude],
+      name: 'Input origin coordinates',
+    } as WaypointResponse);
   }
 
   for (const point of routingParams.intermediate_waypoints) {
-    if (point.waypoint.location?.text && !point.waypoint.location?.poi_categories) {
+    if (
+      point.type === WaypointType.Enum.along_route_poi ||
+      (!point.waypoint?.coordinates && !point.waypoint?.location)
+    ) {
+      continue;
+    }
+    if (point.waypoint?.coordinates) {
+      waypoints.push({
+        coordinates: [point.waypoint.coordinates.longitude, point.waypoint.coordinates.latitude],
+        name: 'Input waypoint coordinates',
+      } as WaypointResponse);
+    } else {
+      // The `continue` guard above guarantees a location is present whenever no
+      // coordinates were supplied, so the former `else if (point.waypoint?.location)`
+      // had an unreachable false branch. A plain `else` keeps behaviour identical
+      // while removing the dead (uncoverable) branch.
       const intermediatePointInfo: WaypointResponse | ErrorResponse = await getFirstSearchResult(
-        point.waypoint.location,
+        point.waypoint.location!,
         referenceLocationMap
       );
       if (!isErrorResponse(intermediatePointInfo)) {
@@ -162,7 +182,10 @@ async function getWaypoints(routingParams: RoutingParameters): Promise<WaypointR
     }
   } else {
     const coordinates = routingParams.destination.coordinates;
-    waypoints.push({ coordinates: [coordinates.longitude, coordinates.latitude] } as WaypointResponse);
+    waypoints.push({
+      coordinates: [coordinates.longitude, coordinates.latitude],
+      name: 'Input destination coordinates',
+    } as WaypointResponse);
   }
 
   return waypoints;
@@ -197,6 +220,7 @@ async function getRouteIntermediateStops(
   const intermediateLocations = await getStopsAlongRouteSearch(
     routingParams.intermediate_waypoints,
     route.points.polyline,
+    route.distance,
     waypoints
   );
   if (isErrorResponse(intermediateLocations)) {
@@ -204,7 +228,13 @@ async function getRouteIntermediateStops(
   }
 
   const routePoints = [waypoints[0], ...intermediateLocations, waypoints[waypoints.length - 1]];
-  return routePoints;
+
+  return routePoints.filter((wp, idx, arr) => {
+    if (idx === 0) return true;
+    const [prevLon, prevLat] = arr[idx - 1].coordinates;
+    const [curLon, curLat] = wp.coordinates;
+    return prevLon !== curLon || prevLat !== curLat;
+  });
 }
 
 /**
@@ -259,7 +289,7 @@ export function buildRouteInstructionsSummary(
  * @returns {Promise<RoutingResult | ErrorResponse>} Route data with waypoints or error
  */
 export async function getRoutingApiResponse(routingParams: RoutingParameters): Promise<RoutingResult | ErrorResponse> {
-  let waypoints: WaypointResponse[] | ErrorResponse = await getWaypoints(routingParams);
+  let waypoints: WaypointResponse[] | ErrorResponse = await getStaticWaypoints(routingParams);
   if (isErrorResponse(waypoints)) {
     return waypoints;
   }
@@ -273,7 +303,6 @@ export async function getRoutingApiResponse(routingParams: RoutingParameters): P
   }
 
   const payload = buildRoutingPayload(routingParams, waypoints, 'lineString');
-
   const routingResult = await fetchApiResponse<RoutingAPIResponse>(API_ENDPOINTS.ROUTING, payload);
   if (isErrorResponse(routingResult)) {
     return routingResult;

@@ -61,9 +61,8 @@ export const ROUTING_DEFAULTS = {
   FITNESS_FACTOR: 0.5,
   EMERGENCY: false,
   AVOID: [],
-  MAX_DEVIATION_METERS: 500,
+  MAX_DEVIATION_METERS: 1000,
   FUEL: 'petrol',
-  CHARGER_PORT: 'type2',
 } as const;
 
 /**
@@ -166,7 +165,6 @@ export const WAYPOINT_DEFAULTS = {
   DESCRIPTION: '',
   ADDRESS: undefined,
   NATIVE_NAME: '',
-  IS_MANDATORY: true,
   STOP_PREFERENCE: 'no matter',
 } as const;
 
@@ -189,6 +187,17 @@ export const GEOFENCE_DEFAULTS = {
 export const POLYGON_DEFAULTS = {
   MIN_POINTS: 3,
   MIN_CORNERS: 2,
+} as const;
+
+/**
+ * Search Along Route Configuration
+ * Tuning parameters for windowed POI search along a route polyline
+ */
+export const SEARCH_ALONG_ROUTE_CONFIG = {
+  WINDOW_RATIO: 0.3,
+  FALLBACK_WINDOW_RATIO: 0.65,
+  FALLBACK_EXPANDED_RADIUS: 5000,
+  RESULT_LIMIT: 30,
 } as const;
 
 /**

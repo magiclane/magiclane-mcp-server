@@ -10,6 +10,7 @@ import type { WaypointResponse } from '../../src/schemas/waypoints-parameters.js
 import * as requests from '../../src/utils/requests.js';
 import * as searchAlongRoute from '../../src/services/search-along-route.js';
 import * as staticMapRender from '../../src/services/static-map-render.js';
+import * as search from '../../src/services/search.js';
 // Mock the requests module
 const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
@@ -610,8 +611,8 @@ describe('Parameters parsing', () => {
 
   it('should handle error resolving from_location', async () => {
     mockApiResponse = {
-      error: 'Location search failed',
-      status_code: 500,
+      error: "No results found for 'NonexistentPlace999888777' location.",
+      status_code: 404,
     };
 
     const parameters: RoutingParameters = {
@@ -649,7 +650,7 @@ describe('Parameters parsing', () => {
 
   it('should handle error resolving to_location', async () => {
     mockApiResponse = {
-      error: 'Destination not found',
+      error: "No results found for 'NonexistentDestination123' location",
       status_code: 404,
     };
 
@@ -761,6 +762,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 1, latitude: 1 } },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'restaurant',
@@ -773,9 +775,8 @@ describe('Parameters parsing', () => {
               limit: 10,
             },
           },
-          is_mandatory: false,
-          location_preference: 'no matter',
-          max_deviation: 3000,
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 3000,
         },
       ],
       details: 'full',
@@ -876,6 +877,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 1, latitude: 1 } },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'gas station',
@@ -886,9 +888,8 @@ describe('Parameters parsing', () => {
               limit: 5,
             },
           },
-          is_mandatory: true,
-          location_preference: 'midpoint of the route',
-          max_deviation: 2000,
+          location_poi_preference: 'midpoint of the route',
+          max_poi_deviation: 2000,
         },
       ],
       details: 'full',
@@ -947,6 +948,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 1, latitude: 1 } },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'parking',
@@ -957,9 +959,8 @@ describe('Parameters parsing', () => {
               limit: 3,
             },
           },
-          is_mandatory: true,
-          location_preference: 'close to destination',
-          max_deviation: 1000,
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 1000,
         },
       ],
       details: 'full',
@@ -994,6 +995,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 1, latitude: 1 } },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'hotel',
@@ -1004,9 +1006,8 @@ describe('Parameters parsing', () => {
               limit: 5,
             },
           },
-          is_mandatory: false,
-          location_preference: 'no matter',
-          max_deviation: 5000,
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 5000,
         },
       ],
       details: 'full',
@@ -1060,6 +1061,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 1, latitude: 1 } },
       intermediate_waypoints: [
         {
+          type: 'along_route_poi',
           waypoint: {
             location: {
               text: 'restaurant',
@@ -1070,9 +1072,8 @@ describe('Parameters parsing', () => {
               limit: 5,
             },
           },
-          is_mandatory: true,
-          location_preference: 'midpoint of the route',
-          max_deviation: 3000,
+          location_poi_preference: 'midpoint of the route',
+          max_poi_deviation: 3000,
         },
       ],
       details: 'full',
@@ -1223,6 +1224,141 @@ describe('Parameters parsing', () => {
     vi.restoreAllMocks();
   });
 
+  it('should accept an intermediate waypoint provided as raw coordinates (type="coordinates")', async () => {
+    const finalRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.3522, 48.8566] },
+            { name: 'Input waypoint coordinates', coordinates: [2.3, 48.87] },
+            { name: 'End', coordinates: [2.337, 48.861] },
+          ],
+          geometry: 'lineString',
+          travel_time: 600,
+          travel_distance: 5000,
+          points: {
+            coordinates: [
+              [2.3522, 48.8566],
+              [2.3, 48.87],
+              [2.337, 48.861],
+            ],
+          },
+        },
+      ],
+    };
+
+    // Only the routing API is called — no search step, because the intermediate
+    // waypoint is supplied as raw coordinates.
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (): Promise<any> => finalRouteResponse);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      destination: { coordinates: { longitude: 2.337, latitude: 48.861 } },
+      intermediate_waypoints: [
+        {
+          type: 'coordinates',
+          waypoint: {
+            coordinates: { longitude: 2.3, latitude: 48.87 },
+          },
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    expect(routingResponse.waypoints).toBeDefined();
+    // origin + coordinate stop + destination = 3 waypoints
+    expect((routingResponse.waypoints as any[]).length).toBe(3);
+    // Middle waypoint should carry the raw coordinates we provided.
+    const middle = (routingResponse.waypoints as any[])[1];
+    const [lon, lat] = Array.isArray(middle) ? middle : middle.coordinates;
+    expect(lon).toBe(2.3);
+    expect(lat).toBe(48.87);
+  });
+
+  it('should dedupe consecutive waypoints with identical coordinates after stop resolution', async () => {
+    // Triggers the dedup filter at the tail of getRouteIntermediateStops by
+    // having `getStopsAlongRouteSearch` return TWO intermediate stops
+    vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValueOnce([
+      { coordinates: [2.3, 48.86], name: 'Duplicate of origin' } as any, // == origin
+      { coordinates: [2.3, 48.87], name: 'Same lon, different lat' } as any,
+    ]);
+
+    // The internal routing call inside getRouteIntermediateStops + the final
+    // routing call both need to succeed.
+    const dummyRouteResponse = {
+      routes: [
+        {
+          waypoints: [],
+          points: { coordinates: [], polyline: 'abc' },
+          travel_time: 60,
+          travel_distance: 100,
+          locale: 'en',
+          distance: 100,
+          time: 60,
+        },
+      ],
+    };
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockImplementationOnce(async (): Promise<any> => dummyRouteResponse) // inside getRouteIntermediateStops
+      .mockImplementationOnce(async (): Promise<any> => dummyRouteResponse); // final routing call
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.3, latitude: 48.86 } },
+      destination: { coordinates: { longitude: 2.4, latitude: 48.9 } },
+      intermediate_waypoints: [
+        {
+          type: 'along_route_poi', // unresolved by getStaticWaypoints
+          waypoint: {
+            location: {
+              text: 'gas station',
+              target: 'pois',
+              reference_location: { location_text: 'Paris' },
+              poi_categories: ['gas_stations'],
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    expect(routingResponse.waypoints).toBeDefined();
+    // routePoints before dedup: [origin(2.3,48.86), stopA(2.3,48.86), stopB(2.3,48.87), destination(2.4,48.9)] = 4
+    // After dedup of stopA (== origin): [origin, stopB, destination] = 3.
+    expect((routingResponse.waypoints as any[]).length).toBe(3);
+    const middle = (routingResponse.waypoints as any[])[1];
+    const [lon, lat] = Array.isArray(middle) ? middle : middle.coordinates;
+    expect(lon).toBe(2.3);
+    expect(lat).toBe(48.87);
+  });
+
   it('should resolve intermediate waypoint by text and include it in route', async () => {
     const intermediateSearchResponse = {
       results: [
@@ -1269,6 +1405,7 @@ describe('Parameters parsing', () => {
       destination: { coordinates: { longitude: 2.337, latitude: 48.861 } },
       intermediate_waypoints: [
         {
+          type: 'address',
           waypoint: {
             location: {
               text: 'Eiffel Tower',
@@ -1277,12 +1414,11 @@ describe('Parameters parsing', () => {
               reference_location: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
               locale: 'en',
               limit: 5,
-              // no poi_categories — takes the text-resolution path
+              // no poi_categories - takes the text-resolution path
             },
           },
-          is_mandatory: false,
-          location_preference: 'no matter',
-          max_deviation: 500,
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
         },
       ],
       details: 'full',
@@ -1300,5 +1436,311 @@ describe('Parameters parsing', () => {
     // Intermediate waypoint resolved by text must appear in the waypoints array
     expect(routingResponse.waypoints).toBeDefined();
     expect((routingResponse.waypoints as any[]).length).toBe(3);
+  });
+
+  it('should resolve intermediate waypoint with coordinates directly (no reverse geocoding)', async () => {
+    // Covers routing.ts: a coordinates-type intermediate waypoint is added to
+    // the static waypoints list directly without any reverse-geocode API call.
+    // Only a single fetchApiResponse call (final routing) is made.
+    const finalRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.3522, 48.8566] },
+            { name: 'Input waypoint coordinates', coordinates: [2.2945, 48.8584] },
+            { name: 'End', coordinates: [2.337, 48.861] },
+          ],
+          geometry: 'lineString',
+          travel_time: 900,
+          travel_distance: 8000,
+          distance: 8000,
+          time: 900,
+          instructions: [],
+          points: {
+            coordinates: [
+              [2.3522, 48.8566],
+              [2.2945, 48.8584],
+              [2.337, 48.861],
+            ],
+          },
+        },
+      ],
+    };
+
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (): Promise<any> => finalRouteResponse); // final routing call — no reverse-geocode call
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      destination: { coordinates: { longitude: 2.337, latitude: 48.861 } },
+      intermediate_waypoints: [
+        {
+          type: 'coordinates',
+          waypoint: {
+            coordinates: { longitude: 2.2945, latitude: 48.8584 },
+          },
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    expect(routingResponse.waypoints).toBeDefined();
+    expect((routingResponse.waypoints as any[]).length).toBe(3);
+
+    // The intermediate waypoint uses the input coordinates and the default name
+    const intermediateWaypoint = (routingResponse.waypoints as WaypointResponse[])[1];
+    expect(intermediateWaypoint.name).toBe('Input waypoint coordinates');
+    expect(intermediateWaypoint.coordinates).toEqual([2.2945, 48.8584]);
+  });
+
+  it('should use input coordinates directly for a coordinates-type intermediate waypoint', async () => {
+    // Covers routing.ts: a coordinates-type intermediate waypoint is added to
+    // the static waypoints list directly (name = 'Input waypoint coordinates')
+    // without any reverse-geocode API call.
+    const finalRouteResponse = {
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'Input waypoint coordinates', coordinates: [0.5, 0.5] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          geometry: 'lineString',
+          travel_time: 600,
+          travel_distance: 10000,
+          distance: 10000,
+          time: 600,
+          instructions: [],
+          points: {
+            coordinates: [
+              [0, 0],
+              [0.5, 0.5],
+              [1, 1],
+            ],
+          },
+        },
+      ],
+    };
+
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (): Promise<any> => finalRouteResponse); // final routing call
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          type: 'coordinates',
+          waypoint: {
+            // Raw coordinates over an unaddressed area to trigger the fallback
+            coordinates: { longitude: 0.5, latitude: 0.5 },
+          },
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 1000,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    expect(routingResponse.waypoints).toBeDefined();
+    expect((routingResponse.waypoints as any[]).length).toBe(3);
+
+    // The intermediate waypoint should use the fallback name and the original
+    // input coordinates [longitude, latitude].
+    const intermediateWaypoint = (routingResponse.waypoints as WaypointResponse[])[1];
+    expect(intermediateWaypoint.name).toBe('Input waypoint coordinates');
+    expect(intermediateWaypoint.coordinates).toEqual([0.5, 0.5]);
+  });
+
+  it('should skip origin resolution when origin.location has no usable text', async () => {
+    // Origin has neither coordinates nor a non-empty location.text, so the
+    // `if (fromLocationParams?.text)` guard takes its FALSE branch and no origin
+    // waypoint is pushed. The waypoint-count mismatch then routes through
+    // getRouteIntermediateStops, which we keep trivial via the spies below.
+    vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValue([]);
+
+    const routeResponse = {
+      routes: [
+        {
+          distance: 1000,
+          time: 120,
+          points: { polyline: 'p', coordinates: [[1, 1]] },
+          instructions: [],
+        },
+      ],
+    };
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockImplementationOnce(async (): Promise<any> => routeResponse) // routing inside getRouteIntermediateStops
+      .mockImplementationOnce(async (): Promise<any> => routeResponse); // final routing
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: {
+        location: {
+          text: '', // falsy -> origin resolution is skipped
+          target: 'addresses',
+          reference_location: { location_text: 'Italy' },
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    // getFirstSearchResult must NOT be called for the origin because text is empty.
+    const searchSpy = vi.spyOn(search, 'getFirstSearchResult');
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(searchSpy).not.toHaveBeenCalled();
+  });
+
+  it('should skip destination resolution when destination.location has no usable text', async () => {
+    // Mirror of the origin case for the destination branch: destination has no
+    // coordinates and an empty location.text, so the `if (toLocationParams?.text)`
+    // guard takes its FALSE branch and no destination waypoint is pushed.
+    vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValue([]);
+
+    const routeResponse = {
+      routes: [
+        {
+          distance: 1000,
+          time: 120,
+          points: { polyline: 'p', coordinates: [[0, 0]] },
+          instructions: [],
+        },
+      ],
+    };
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockImplementationOnce(async (): Promise<any> => routeResponse) // routing inside getRouteIntermediateStops
+      .mockImplementationOnce(async (): Promise<any> => routeResponse); // final routing
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: {
+        location: {
+          text: '', // falsy -> destination resolution is skipped
+          target: 'addresses',
+          reference_location: { location_text: 'Italy' },
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const searchSpy = vi.spyOn(search, 'getFirstSearchResult');
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(searchSpy).not.toHaveBeenCalled();
+  });
+
+  it('should skip an intermediate address waypoint when its search fails', async () => {
+    // An intermediate "address" waypoint is resolved through getFirstSearchResult.
+    // When that search returns an ErrorResponse, the `if (!isErrorResponse(...))`
+    // guard takes its FALSE branch and the waypoint is silently dropped, leaving
+    // only origin + destination.
+    vi.spyOn(search, 'getFirstSearchResult').mockResolvedValue({
+      error: 'No results found for this location.',
+      status_code: 404,
+    } as any);
+    vi.spyOn(searchAlongRoute, 'getStopsAlongRouteSearch').mockResolvedValue([]);
+
+    const routeResponse = {
+      routes: [
+        {
+          distance: 5000,
+          time: 600,
+          points: {
+            polyline: 'p',
+            coordinates: [
+              [0, 0],
+              [1, 1],
+            ],
+          },
+          instructions: [],
+        },
+      ],
+    };
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockImplementationOnce(async (): Promise<any> => routeResponse) // routing inside getRouteIntermediateStops
+      .mockImplementationOnce(async (): Promise<any> => routeResponse); // final routing
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      intermediate_waypoints: [
+        {
+          type: 'address',
+          waypoint: {
+            location: {
+              text: 'Unresolvable Place',
+              target: 'addresses',
+              reference_location: { coordinates: { longitude: 0.5, latitude: 0.5 } },
+              locale: 'en',
+              limit: 5,
+            },
+          },
+          location_poi_preference: 'no matter',
+          max_poi_deviation: 500,
+        },
+      ],
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    const routingResponse = result as RoutingResponse;
+    // The failed intermediate is skipped: only origin + destination remain.
+    expect((routingResponse.waypoints as any[]).length).toBe(2);
+    expect(search.getFirstSearchResult).toHaveBeenCalledTimes(1);
   });
 });

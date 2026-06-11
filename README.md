@@ -36,7 +36,7 @@ Together, these capabilities enable AI agents to act as **true geospatial copilo
 
 **Transport Options:** The server supports both **stdio** (for MCP-native clients like Claude Desktop) and **HTTP** (for web applications, serverless deployments, and custom integrations).
 
-![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/demo.gif?raw=true)
+![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/demo.mp4?raw=true)
 
 ## Getting Started
 
@@ -191,15 +191,14 @@ The **Location Search Tool** uses the [Magic Lane Search REST API](https://devel
 
 #### Input Parameters
 
-|        Parameter        |  Type   |   Default   | Description                                                                                                                                                                                                  |
-| :---------------------: | :-----: | :---------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-|         `text`          | string  |      -      | Free-text query (e.g., city, address, or landmark)                                                                                                                                                           |
-|    `poi_categories`     |  array  |    `[]`     | List of POI categories to filter results. Valid categories include `gas_stations`, `food&drink`, `medical_services`, `shopping`, `education`, `public_transport`, `sightseeing`, `entertainment`, and others |
-|        `target`         |  array  | `addresses` | Defines the result categories to return ( `addresses`, `POIs`, or `both`).                                                                                                                                   |
-|  `reference_location`   | string  |      -      | Coordinates or region used as search anchor                                                                                                                                                                  |
-|       `language`        | string  |   `"en"`    | Response language (ISO 3166 code)                                                                                                                                                                            |
-|      `max_results`      | number  |     `5`     | Maximum number of results                                                                                                                                                                                    |
-| `estimate_house_number` | boolean |   `true`    | Interpolates missing house numbers                                                                                                                                                                           |
+|      Parameter       |  Type  | Default | Description                                                                                                                                                                                                                 |
+| :------------------: | :----: | :-----: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|        `text`        | string |    -    | Free-text query (e.g., POI name, address, or city)                                                                                                                                                                          |
+|       `target`       | string |    -    | Result type: `pois` (POIs), `addresses` (street addresses), or `cities`. Required.                                                                                                                                          |
+|   `poi_categories`   | array  |    -    | POI category filters. **Required when `target` is `pois`.** Valid values: `gas_stations`, `parking`, `food&drink`, `accommodation`, `medical_services`, `shopping`, `car_services`, `public_transport`, `sightseeing`, etc. |
+| `reference_location` | object |    -    | Geographic context: `{ coordinates: { longitude, latitude } }` (preferred) and/or `{ location_text }` (city/region/country name). At least one is required.                                                                 |
+|       `locale`       | string | `"en"`  | Response language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                     |
+|       `limit`        | number |   `5`   | Maximum number of results, ranked by relevance                                                                                                                                                                              |
 
 #### Example Prompts
 
@@ -228,28 +227,32 @@ The **Routing Planner Tool** generates optimized routes between multiple points 
 
 #### Input Parameters
 
-|        Parameter         |  Type   |   Default   | Description                                                                                                                                                                                                                                               |
-| :----------------------: | :-----: | :---------: | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|       `transport`        | string  |   `"car"`   | Transport type (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                  |
-|          `type`          | string  | `"fastest"` | Optimization type (`fastest`, `shortest`, `economic`, `scenic`)                                                                                                                                                                                           |
-|         `origin`         | string  |      -      | Start location (name or coordinates)                                                                                                                                                                                                                      |
-|      `destination`       | string  |      -      | End location (name or coordinates)                                                                                                                                                                                                                        |
-| `intermediate_waypoints` |  array  |    `[]`     | List of stops between start and end. Order determines route generation. Each waypoint defines specific preferences and constraints                                                                                                                        |
-|         `avoid`          |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                          |
-|        `vehicle`         | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details |
-|        `details`         | string  |  `"full"`   | Response detail level (`full`, `basic`)                                                                                                                                                                                                                   |
-|    `number_of_routes`    | number  |     `1`     | Number of routes (1-3 car/bike; <= 11 public transport)                                                                                                                                                                                                   |
-|     `fitness_factor`     | number  |    `0.5`    | Bike / pedestrian terrain preference (0-1)                                                                                                                                                                                                                |
-|    `emergency_status`    | boolean |   `false`   | Enable emergency vehicle mode                                                                                                                                                                                                                             |
-|        `language`        | string  |   `"en"`    | Output language                                                                                                                                                                                                                                           |
+|        Parameter         |  Type   |   Default   | Description                                                                                                                                                                                                                                                |
+| :----------------------: | :-----: | :---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|       `transport`        | string  |   `"car"`   | Transport type (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                   |
+|          `type`          | string  | `"fastest"` | Optimization objective. `fastest`/`shortest` work for all transport modes. `economic` is eBike-only — requires `transport: "bike"` and a pedelec/spedelec `vehicle.profile`. `scenic` is not valid for `transport: "bike"`.                                |
+|         `origin`         | string  |      -      | Start location (name or coordinates)                                                                                                                                                                                                                       |
+|      `destination`       | string  |      -      | End location (name or coordinates)                                                                                                                                                                                                                         |
+| `intermediate_waypoints` |  array  |    `[]`     | List of stops between start and end. Order determines route generation. Each waypoint defines specific preferences and constraints                                                                                                                         |
+|         `avoid`          |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                           |
+|        `vehicle`         | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details. |
+|        `details`         | string  |  `"full"`   | Response detail level: `full` (geometry + turn-by-turn), `path` (geometry only), `timedistance` (totals only)                                                                                                                                              |
+|    `number_of_routes`    | number  |     `1`     | Number of routes (1-3 for car/truck/bike/pedestrian; 1-11 for public transport)                                                                                                                                                                            |
+|     `fitness_factor`     | number  |    `0.5`    | Bike / pedestrian terrain effort tolerance, 0.0 (easy) to 1.0 (strenuous)                                                                                                                                                                                  |
+|       `emergency`        | boolean |   `false`   | Enable emergency-vehicle routing (relaxes certain traffic restrictions)                                                                                                                                                                                    |
+|         `locale`         | string  |   `"en"`    | Turn-by-turn instruction language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                                    |
 
 #### Intermediate Waypoint Structure
 
-|       Parameter       |  Type  |        Default         | Description                                                                                                                                                      |
-| :-------------------: | :----: | :--------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|      `location`       | string |           -            | Location or address of the stop; can also specify a POI category                                                                                                 |
-| `location_preference` | string | `"close to departure"` | Preferred placement of this stop along the route. Options: `close to destination`, `close to departure`, `midpoint of the route`, `static location`, `no matter` |
-|  `maximum_deviation`  | number |         `500`          | Maximum allowed deviation (in meters)                                                                                                                            |
+Each entry in `intermediate_waypoints` represents one stop. The `type` discriminator determines the shape of `waypoint` and which fields apply:
+
+|         Parameter         |  Type  |    Default    | Description                                                                                                                                                                                                                                                                                     |
+| :-----------------------: | :----: | :-----------: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|          `type`           | string |       -       | Stop shape discriminator. One of: `coordinates` (fixed point), `address` (resolved from a free-text place/address), `reference_poi` (POI resolved near a reference location), `along_route_poi` (POI category search along the route corridor).                                                 |
+|        `waypoint`         | object |       -       | Location data. Shape must match `type`: for `coordinates`, provide `coordinates: { longitude, latitude }`; for `address`/`reference_poi`/`along_route_poi`, provide `location` with search parameters (`text`, `target`, `reference_location`, and `poi_categories` when the target is `pois`). |
+|    `max_poi_deviation`    | number |    `1000`     | Maximum perpendicular distance from the route polyline (in meters) to consider POI candidates. Applies only to `along_route_poi`.                                                                                                                                                               |
+| `location_poi_preference` | string | `"no matter"` | Placement hint for `along_route_poi` stops. One of: `based on reference location`, `midpoint of the route`, `after some distance from departure`, `no matter`.                                                                                                                                  |
+|  `location_poi_distance`  | number |       -       | Numeric placement hint. When `location_poi_preference` is `after some distance from departure` and represent number of meters from departure. Ignored otherwise.                                                                                                                                |
 
 #### Example Prompts
 
@@ -286,14 +289,15 @@ The **Isochrone Calculator Tool** provides spatial analysis to determine all are
 
 #### Input Parameters
 
-|  Parameter  |  Type  |   Default   | Description                                                                                      |
-| :---------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
-| `transport` | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
-|   `type`    | string | `"fastest"` | Routing type (`fastest`, `shortest`, `economic`, `scenic`)                                       |
-| `departure` | string |      -      | Starting point location (name or coordinates)                                                    |
-|  `ranges`   | array  |      -      | Range list (meters if `type` is `shortest`, seconds if `type` is `fastest`)                      |
-|   `avoid`   | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
-|  `locale`   | string |   `"en"`    | Result language (ISO 639-1 language code)                                                        |
+|  Parameter  |  Type  |   Default   | Description                                                                                                                                                                                                                                                |
+| :---------: | :----: | :---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transport` | string |   `"car"`   | Transport mode (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                   |
+|   `type`    | string | `"fastest"` | Cost model and units for `ranges`. `fastest`/`shortest` work for all transport modes. `economic` is **eBike-only** — requires `transport: "bike"` AND a pedelec/spedelec `vehicle.profile`. `scenic` is **NOT** valid for `transport: "bike"`.             |
+| `departure` | object |      -      | Origin point: `{ coordinates: { longitude, latitude } }` or `{ location: { text, ... } }`                                                                                                                                                                  |
+|  `ranges`   | array  |      -      | One or more thresholds. Seconds when `type` is `fastest`/`economic`/`scenic`; meters when `type` is `shortest`. All values positive.                                                                                                                       |
+|   `avoid`   | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                           |
+|  `vehicle`  | object |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details. |
+|  `locale`   | string |   `"en"`    | Result language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                                                      |
 
 #### Example Prompts
 
@@ -315,15 +319,20 @@ The **Round Trip Planner Tool** generates circular routes that start and end at 
 
 #### Input Parameters
 
-|   Parameter   |  Type  |   Default   | Description                                                                                      |
-| :-----------: | :----: | :---------: | ------------------------------------------------------------------------------------------------ |
-|  `transport`  | string |   `"car"`   | Transport mode (`car`, `bike`, `pedestrian`)                                                     |
-|    `type`     | string | `"fastest"` | Routing type (`fastest` or `shortest`)                                                           |
-|  `departure`  | string |      -      | Starting point location (name or coordinates) - also the return destination                      |
-|    `range`    | number |      -      | Route range (meters if `type` is `shortest`, seconds if `type` is `fastest`)                     |
-|    `avoid`    | array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`) |
-| `random_seed` | number |     `0`     | Seed for route generation reproducibility                                                        |
-|   `locale`    | string |   `"en"`    | Result language (ISO 639-1 language code)                                                        |
+|     Parameter      |  Type   |   Default   | Description                                                                                                                                                                                                                                                |
+| :----------------: | :-----: | :---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|    `transport`     | string  |   `"car"`   | Transport mode (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                   |
+|       `type`       | string  | `"fastest"` | Optimization objective and units for `range`. `fastest`/`shortest` work for all transport modes. `economic` is **eBike-only** — requires `transport: "bike"` AND a pedelec/spedelec `vehicle.profile`. `scenic` is **NOT** valid for `transport: "bike"`.  |
+|    `departure`     | object  |      -      | Loop start AND end point: `{ coordinates: { longitude, latitude } }` or `{ location: { text, ... } }`                                                                                                                                                      |
+|      `range`       | number  |      -      | Target loop size. Seconds when `type` is `fastest`/`economic`/`scenic`; meters when `type` is `shortest`. Must be positive.                                                                                                                                |
+|      `avoid`       |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                           |
+| `number_of_routes` | number  |     `1`     | Number of distinct loop variants (1-3 for car/truck/bike/pedestrian; 1-11 for public)                                                                                                                                                                      |
+|     `terrain`      | boolean |   `false`   | Include elevation/terrain profile in the response                                                                                                                                                                                                          |
+|  `departure_time`  | number  |     `0`     | Departure time as Unix epoch seconds; `0` uses the server-side current time                                                                                                                                                                                |
+|     `profile`      | string  |      -      | Top-level sub-profile shortcut for bike (`city`, `road`, `cross`, `mountain`, optionally suffixed `_pedelec`/`_spedelec`) or pedestrian (`walk`, `hike`). If `vehicle.profile` is also set, `vehicle.profile` wins.                                        |
+|     `vehicle`      | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details. |
+|   `random_seed`    | number  |     `0`     | Integer seed for reproducible loop generation                                                                                                                                                                                                              |
+|      `locale`      | string  |   `"en"`    | Response language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                                                    |
 
 #### Example Prompts
 
@@ -358,7 +367,7 @@ The **Reverse Geocoding Tool** converts geographic coordinates or areas into det
 | `insideArea`  | object |    -    | Area definition: bounding box (`bbox`) with `east`, `west`, `north`, `south` boundaries; circular area with `center` and `radius` meters; or polygon from polyline string or coordinate array (minimum 3 points) |
 |    `along`    | object |    -    | Path definition (encoded polyline or coordinates) with `radius` in meters to find addresses along                                                                                                                |
 |    `limit`    | number |   `5`   | Maximum number of results to return                                                                                                                                                                              |
-|   `locale`    | string | `"en"`  | Result language (ISO 639-2/639-3 language code)                                                                                                                                                                  |
+|   `locale`    | string | `"en"`  | Result language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                            |
 
 #### Example Prompts
 
@@ -415,10 +424,10 @@ The **Geofence Manager Tool** provides comprehensive geofence operations for def
 
 **Check Point Operation** - Determine if coordinates fall within geofences with the following parameters:
 
-|   Parameter    | Type  | Default | Description                                                 |
-| :------------: | :---: | :-----: | ----------------------------------------------------------- |
-| `geofence_ids` | array |    -    | Array of geofence IDs to check against                      |
-|    `points`    | array |    -    | Array of locations to test (coordinates or location search) |
+|   Parameter    | Type  | Default | Description                                                                                                          |
+| :------------: | :---: | :-----: | -------------------------------------------------------------------------------------------------------------------- |
+| `geofence_ids` | array |    -    | Array of geofence IDs to check against                                                                               |
+|    `points`    | array |    -    | Array of locations to test; each entry uses `coordinates: { longitude, latitude }` or `location` (search parameters) |
 
 #### Example Prompts
 
@@ -482,7 +491,7 @@ The **Interactive Map Tool** renders MagicLane vector tiles in a fully interacti
 **Key Features:**
 
 - Streams live vector tiles from MagicLane's global map service
-- Automatically fits the viewport to the displayed data — location, route, isochrone, round trip, or search results
+- Automatically fits the viewport to the displayed data: location, route, isochrone, round trip, or search results
 - Supports pan and zoom interactions within MCP Apps-compatible clients
 
 #### Input Parameters
@@ -490,7 +499,7 @@ The **Interactive Map Tool** renders MagicLane vector tiles in a fully interacti
 |   Parameter    |  Type  | Default | Description                                                                                                                                                                                                                                       |
 | :------------: | :----: | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `display_type` | string |    -    | Display mode: `location`, `routing`, `isochrone`, `round_trip`, or `search_results`                                                                                                                                                               |
-|     `zoom`     | number |  `12`   | Map zoom level (0 = world view, 16 = street level). Ignored for `routing`, `isochrone`, and `round_trip` — viewport is auto-fitted to the data.                                                                                                   |
+|     `zoom`     | number |  `12`   | Map zoom level (0 = world view, 16 = street level). Ignored for `routing`, `isochrone`, and `round_trip` - viewport is auto-fitted to the data.                                                                                                   |
 |  `parameters`  | object |    -    | Accepts the same parameters as the corresponding calculation tool. Renders routes with full path visualization, reachability polygons as shaded areas, or circular routes with marked start/end points, depending on the selected `display_type`. |
 
 #### Example Prompts
