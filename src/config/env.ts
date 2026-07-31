@@ -70,11 +70,29 @@ export function validateApiKeyExpiration(apiKey: string): void {
  * Defines and validates required environment variables using Zod.
  * The schema enforces:
  * - MAGICLANE_API_KEY: Required non-empty string for API authentication
- * - HTTP_TIMEOUT_SECONDS: Optional number, defaults to 40 seconds
+ * - HTTP_TIMEOUT_SECONDS: Optional number, defaults to 30 seconds (matching the HTTP client fallback)
+ * - VERBOSE: Optional boolean, defaults to false. When false, informational/debug/warning logs are
+ *   suppressed (errors are always logged). Accepts "true"/"1"/"yes"/"on" (case-insensitive) to enable.
  */
 const envSchema = z.object({
   MAGICLANE_API_KEY: z.string().min(1, 'MAGICLANE_API_KEY is required and cannot be empty'),
-  HTTP_TIMEOUT_SECONDS: z.coerce.number().default(40),
+  // Positive integer; a non-numeric/zero/negative value would otherwise disable the
+  // request timeout (NaN * 1000), so reject it instead of silently coercing.
+  HTTP_TIMEOUT_SECONDS: z.coerce
+    .number()
+    .int('HTTP_TIMEOUT_SECONDS must be an integer')
+    .positive('HTTP_TIMEOUT_SECONDS must be a positive number of seconds')
+    // Matches the HTTP client's fallback in utils/requests.ts so the logged value and
+    // the applied value agree when the variable is unset.
+    .default(30),
+  // Gate for non-error logging. Parsed explicitly (not z.coerce.boolean, which treats
+  // the string "false" as true) so only "true"/"1"/"yes"/"on" enable verbose output.
+  // `.default(false)` normalizes an unset variable to an empty string so the transform
+  // always receives a string (an empty string is not verbose).
+  VERBOSE: z
+    .string()
+    .default('false')
+    .transform((v) => /^(true|1|yes|on)$/i.test(v)),
 });
 
 /**

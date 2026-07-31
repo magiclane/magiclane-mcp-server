@@ -9,6 +9,7 @@ import { BaseTool } from './base-tool.js';
 import type { IsochroneParameters } from '../schemas/isochrone-parameters.js';
 import { IsochroneParametersSchema } from '../schemas/isochrone-parameters.js';
 import { getIsochroneContent } from '../services/isochrone.js';
+import { isErrorResponse } from '../types/index.js';
 
 /**
  * Isochrone calculation tool - generates reachability polygons
@@ -19,7 +20,11 @@ export class IsochroneTool extends BaseTool<typeof IsochroneParametersSchema> {
   readonly description =
     'Generate isochrone polygons (areas reachable within a certain time or distance) from a given starting point. ' +
     'Accepts either coordinates or a place/address name. If an address is provided, this tool will internally convert ' +
-    'it to coordinates. Useful for finding reachable areas for driving, walking, or cycling.';
+    'it to coordinates. Useful for finding reachable areas for driving, walking, or cycling. ' +
+    'Returns the isochrone data as JSON (no map image). Use this tool ONLY when the user wants the isochrone data itself. ' +
+    'If the user wants a rendered map of the isochrone (a static image or an interactive map), do NOT call this tool — ' +
+    'call static_map_render or interactive_map instead, as those already return the full isochrone details alongside the ' +
+    'map, making a separate isochrone_calculator call redundant.';
 
   readonly annotations = {
     title: 'Isochrone Calculator',
@@ -39,6 +44,7 @@ export class IsochroneTool extends BaseTool<typeof IsochroneParametersSchema> {
     const input = rawInput as IsochroneParameters;
     this.log('info', `Executing ${this.name}`);
     const isochroneResponse = await getIsochroneContent(input);
+    if (isErrorResponse(isochroneResponse)) return this.errorResponse(isochroneResponse);
     return this.textResponse(isochroneResponse);
   }
 }

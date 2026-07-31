@@ -34,3 +34,22 @@ export function isErrorResponse(response: unknown): response is ErrorResponse {
     response.error.length > 0
   );
 }
+
+/**
+ * A rendered map frame paired with the structured data used to produce it.
+ *
+ * Rendering services return this so a single call yields both the visual output
+ * (the image bytes for the static map, or overlay data for the interactive map)
+ * and the accompanying route / round-trip / isochrone details. Tools can then
+ * expose both the visual and the JSON summary in one response, removing the need
+ * to separately invoke the route/round-trip/isochrone tools just to obtain the
+ * numeric details behind the map.
+ *
+ * @template TInfo - Shape of the structured details (e.g. RoutingResponse, IsochroneResponse)
+ */
+export interface RenderedFrame<TInfo = unknown> {
+  /** Rendered map image bytes. */
+  image: Uint8Array;
+  /** Structured route / round-trip / isochrone details behind the rendered frame. */
+  info: TInfo;
+}

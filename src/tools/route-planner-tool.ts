@@ -9,6 +9,7 @@ import { BaseTool } from './base-tool.js';
 import type { RoutingParameters } from '../schemas/routing-parameters.js';
 import { RoutingParametersSchema } from '../schemas/routing-parameters.js';
 import { getRoutingDetails } from '../services/routing.js';
+import { isErrorResponse } from '../types/index.js';
 
 /**
  * Route planning tool - calculates optimal routes between locations
@@ -19,7 +20,10 @@ export class RoutePlannerTool extends BaseTool<typeof RoutingParametersSchema> {
   readonly description =
     'Calculate optimized routes between two or more locations for car, bicycle, or pedestrian transport modes. ' +
     'Supports multi-stop routing with automatic waypoint resolution from place names or coordinates. ' +
-    'Returns turn-by-turn instructions, distance, duration, and route geometry.';
+    'Returns turn-by-turn instructions, distance, duration, and route geometry as JSON (no map image). ' +
+    'Use this tool ONLY when the user wants the route data itself. If the user wants a rendered map of the route ' +
+    '(a static image or an interactive map), do NOT call this tool — call static_map_render or interactive_map ' +
+    'instead, as those already return the full route details alongside the map, making a separate route_planner call redundant.';
 
   readonly annotations = {
     title: 'Route Planner',
@@ -39,6 +43,7 @@ export class RoutePlannerTool extends BaseTool<typeof RoutingParametersSchema> {
     const input = rawInput as RoutingParameters;
     this.log('info', `Executing ${this.name}`);
     const routingResponse = await getRoutingDetails(input);
+    if (isErrorResponse(routingResponse)) return this.errorResponse(routingResponse);
     return this.textResponse(routingResponse);
   }
 }

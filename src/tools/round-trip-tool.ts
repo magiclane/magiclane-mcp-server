@@ -9,6 +9,7 @@ import { BaseTool } from './base-tool.js';
 import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { RoundTripParametersSchema } from '../schemas/round-trip-parameters.js';
 import { getRoundTripDetails } from '../services/round-trip.js';
+import { isErrorResponse } from '../types/index.js';
 
 /**
  * Route planning tool - calculates optimal routes between locations
@@ -19,7 +20,10 @@ export class RoundTripTool extends BaseTool<typeof RoundTripParametersSchema> {
   readonly description =
     'Generate a circular round-trip route that starts and ends at the same location. ' +
     'Accepts a starting point as coordinates or place name, with a range parameter for time-based (seconds) or distance-based (meters) loop extent. ' +
-    'Returns route geometry, distance, and duration for the circular route.';
+    'Returns route geometry, distance, and duration for the circular route as JSON (no map image). ' +
+    'Use this tool ONLY when the user wants the round-trip data itself. If the user wants a rendered map of the round trip ' +
+    '(a static image or an interactive map), do NOT call this tool — call static_map_render or interactive_map instead, ' +
+    'as those already return the full round-trip details alongside the map, making a separate round_trip call redundant.';
 
   readonly annotations = {
     title: 'Round Trip',
@@ -39,6 +43,7 @@ export class RoundTripTool extends BaseTool<typeof RoundTripParametersSchema> {
     const input = rawInput as RoundTripParameters;
     this.log('info', `Executing ${this.name}`);
     const roundTripResponse = await getRoundTripDetails(input);
+    if (isErrorResponse(roundTripResponse)) return this.errorResponse(roundTripResponse);
     return this.textResponse(roundTripResponse);
   }
 }

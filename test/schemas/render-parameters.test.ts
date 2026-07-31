@@ -25,6 +25,23 @@ describe('RenderParametersSchema', () => {
     expect(result.success).toBe(true);
   });
 
+  it('should default output_format to image/png when omitted', () => {
+    const params = {
+      render_type: 'routing',
+      parameters: {
+        origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+        destination: { coordinates: { longitude: 4.8357, latitude: 45.764 } },
+      },
+    };
+
+    const result = RenderParametersSchema.safeParse(params);
+
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.data.output_format).toBe('image/png');
+    }
+  });
+
   it('should validate isochrone render type', () => {
     const params = {
       render_type: 'isochrone',

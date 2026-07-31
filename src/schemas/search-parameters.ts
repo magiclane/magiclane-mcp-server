@@ -30,7 +30,8 @@ export const ReferenceLocationSchema = z
       })
       .optional()
       .describe(
-        'Precise geographic anchor [longitude, latitude] used to bias and rank search results toward this point. ' +
+        'Precise geographic anchor coordinates used to bias and rank search results toward this point. ' +
+          'Both `latitude` and `longitude` must be provided. Coordinate array are not accepted.' +
           'PREFERRED over location_text when known: produces more accurate, deterministic results. ' +
           'Provide either this OR location_text (or both); at least one is required.'
       ),
@@ -59,6 +60,7 @@ export const ReferenceLocationSchema = z
 export const SearchParametersSchema = z.object({
   text: z
     .string()
+    .min(1, 'Search text is required and cannot be empty')
     .describe(
       'Primary search query. REQUIRED. ' +
         'For target="pois": describe the POI (e.g. "gas station", "Italian restaurant", "Eiffel Tower"). ' +

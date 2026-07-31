@@ -138,7 +138,7 @@ This method uses the published npm package and doesn't require local building:
   "servers": {
     "MagicLaneServer": {
       "command": "npx",
-      "args": ["-y", "@magiclane/mcp-server@latest"],
+      "args": ["-y", "-p", "@magiclane/mcp-server", "magiclane-mcp"],
       "env": {
         "MAGICLANE_API_KEY": "your_api_key"
       }

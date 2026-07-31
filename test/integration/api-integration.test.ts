@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { hasLiveApiKey } from '../globalSetup.js';
 import { getFirstSearchResult } from '../../src/services/search.js';
 import { getRoutingDetails } from '../../src/services/routing.js';
 import { getRoundTripDetails } from '../../src/services/round-trip.js';
@@ -26,7 +27,9 @@ import type {
   GeofenceProximityAreas,
 } from '../../src/schemas/geofence-parameters.js';
 
-describe('API Integration Tests', () => {
+// These tests make real network calls to the MagicLane API; skip them when no live
+// API key is configured so the unit-test suite still runs offline / in CI.
+describe.skipIf(!hasLiveApiKey())('API Integration Tests', () => {
   it('should call real search API', async () => {
     const searchParams = {
       target: 'cities' as const,
@@ -407,7 +410,7 @@ describe('API Integration Tests', () => {
     expect((createResult as string[]).length).toBe(4);
 
     const geofenceIds = createResult as string[];
-    const [polygonId, circleId, locationCircleId, bboxId] = geofenceIds;
+    const [polygonId, circleId] = geofenceIds;
 
     try {
       const updateResult = await updateGeofence({
@@ -568,7 +571,7 @@ describe('API Integration Tests', () => {
     const result = await getRoutingDetails(invalidRoutingParams);
 
     expect(result).toHaveProperty('error');
-    expect((result as any).error).toContain('HTTP 400 Bad Request');
+    expect((result as any).error).toContain('HTTP error: 400 Bad Request');
     expect((result as any).status_code).toBe(400);
   });
 

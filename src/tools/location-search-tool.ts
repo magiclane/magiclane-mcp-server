@@ -9,6 +9,7 @@ import { BaseTool } from './base-tool.js';
 import type { SearchParameters } from '../schemas/search-parameters.js';
 import { SearchParametersSchema } from '../schemas/search-parameters.js';
 import { getSearchContent } from '../services/search.js';
+import { isErrorResponse } from '../types/index.js';
 
 /**
  * Location search tool - finds places and addresses
@@ -39,6 +40,7 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
     const input = rawInput as SearchParameters;
     this.log('info', `Executing ${this.name}`);
     const searchResponse = await getSearchContent(input);
+    if (isErrorResponse(searchResponse)) return this.errorResponse(searchResponse);
     return this.textResponse(searchResponse);
   }
 }

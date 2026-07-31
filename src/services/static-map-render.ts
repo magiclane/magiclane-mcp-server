@@ -119,13 +119,32 @@ export async function getRenderedPath(
   const maxAspectRatio = 2.0;
 
   const path = pathCoordinates.map((point) => [point[1], point[0]]);
-  const lats = path.map((point: number[]) => point[0]);
-  const lons = path.map((point: number[]) => point[1]);
 
-  // Calculate optimal viewport dimensions based on geographical bounds
-  const deltaLat = Math.max(...lats) - Math.min(...lats);
-  const deltaLon = Math.max(...lons) - Math.min(...lons);
-  const aspectRatio = Math.min(Math.max(deltaLon / deltaLat, minAspectRatio), maxAspectRatio);
+  // Calculate optimal viewport dimensions based on geographical bounds.
+  // Computed in a single loop (not `Math.max(...spread)`) because spreading a very
+  // long route geometry (>100k points) into a call overflows the call stack.
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  for (const [lat, lon] of path) {
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+  }
+  const deltaLat = maxLat - minLat;
+  const deltaLon = maxLon - minLon;
+  // Guard against a zero span (single point or all-identical points), which would make
+  // deltaLon/deltaLat NaN (0/0) or Infinity and produce a NaN viewport.
+  let aspectRatio: number;
+  if (deltaLat === 0 && deltaLon === 0) {
+    aspectRatio = 1.0; // degenerate point -> square viewport
+  } else if (deltaLat === 0) {
+    aspectRatio = maxAspectRatio; // horizontal line -> widest allowed
+  } else {
+    aspectRatio = Math.min(Math.max(deltaLon / deltaLat, minAspectRatio), maxAspectRatio);
+  }
   const normalizedRatio = (aspectRatio - minAspectRatio) / (maxAspectRatio - minAspectRatio);
   const maxPixels = minDimensions + (maxDimensions - minDimensions) * normalizedRatio;
 

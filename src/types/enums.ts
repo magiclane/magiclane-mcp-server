@@ -64,8 +64,9 @@ export const TransportType = z.enum(['car', 'lorry', 'truck', 'pedestrian', 'bik
  *   requires `transport="bike"` AND `vehicle.profile` set to a pedelec/spedelec
  *   sub-profile (e.g. `"city_pedelec"`, `"road_spedelec"`). Not valid for cars,
  *   trucks, regular bikes, or pedestrians.
- * - scenic: Prefers scenic roads at the cost of travel time. Valid for car,
- *   truck/lorry, and pedestrian. NOT valid for `transport="bike"`.
+ * - scenic: Prefers scenic roads at the cost of travel time. Valid ONLY for
+ *   motorized transports (car, truck/lorry); for bike, pedestrian, and public
+ *   it is silently coerced to `fastest`.
  */
 export const RoutingType = z.enum(['fastest', 'shortest', 'economic', 'scenic']);
 
@@ -115,6 +116,7 @@ export const WaypointType = z.enum(['reference_poi', 'along_route_poi', 'address
  *
  * - road / cross / city / mountain: for bike transport mode. Default value is 'city'
  * - road_pedelec / cross_pedelec / city_pedelec / mountain_pedelec: for bike transport mode with eBike pedelec tuning
+ * - road_spedelec / cross_spedelec / city_spedelec / mountain_spedelec: for bike transport mode with eBike s-pedelec tuning
  * - hike / walk: for pedestrian transport mode. Default value is 'walk'
  */
 export const ProfilePreference = z.enum([
@@ -126,6 +128,10 @@ export const ProfilePreference = z.enum([
   'cross_pedelec',
   'city_pedelec',
   'mountain_pedelec',
+  'road_spedelec',
+  'cross_spedelec',
+  'city_spedelec',
+  'mountain_spedelec',
   'hike',
   'walk',
 ]);
@@ -153,7 +159,15 @@ export const RenderFormat = z.enum(['image/png', 'image/jpeg', 'image/webp']);
 /**
  * Display type for the interactive map.
  */
-export const InteractiveMapDisplayType = z.enum(['location', 'routing', 'isochrone', 'round_trip', 'search_results']);
+export const InteractiveMapDisplayType = z.enum([
+  'location',
+  'routing',
+  'isochrone',
+  'round_trip',
+  'search_results',
+  'geofence',
+  'path',
+]);
 
 // === GEOfENCE ENUMS ---
 

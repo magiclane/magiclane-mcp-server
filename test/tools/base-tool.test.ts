@@ -84,7 +84,7 @@ describe('BaseTool', () => {
       });
     });
 
-    it('should catch and handle execution errors', async () => {
+    it('should catch execution errors and return a generic, isError-flagged result', async () => {
       testTool.installTo(mockServer);
 
       const registeredHandler = vi.mocked(mockServer.registerTool).mock.calls[0][2] as any;
@@ -92,63 +92,69 @@ describe('BaseTool', () => {
 
       expect(result).toHaveProperty('content');
       expect(result.content[0]).toHaveProperty('type', 'text');
-      expect(result.content[0].text).toContain('Test error');
+      expect(result.isError).toBe(true);
+      // The internal message ("Test error") must NOT leak to the client.
+      expect(result.content[0].text).not.toContain('Test error');
+      expect(result.content[0].text).toContain('unexpected internal error');
     });
 
-    it('should handle Error instance in catch block', async () => {
+    it('should not leak Error messages thrown by run()', async () => {
       const errorTool = new TestTool();
-      const runSpy = vi.spyOn(errorTool as any, 'run').mockRejectedValue(new Error('Standard Error'));
+      vi.spyOn(errorTool as any, 'run').mockRejectedValue(new Error('Standard Error'));
 
       errorTool.installTo(mockServer);
       const handler = vi.mocked(mockServer.registerTool).mock.calls[0][2] as any;
 
       const result = await handler({ message: 'test', count: 1 });
 
-      expect(result.content[0].type).toBe('text');
+      expect(result.isError).toBe(true);
       const errorData = JSON.parse(result.content[0].text);
-      expect(errorData.error).toBe('Standard Error');
+      expect(errorData.error).toBe('test-tool failed due to an unexpected internal error');
+      expect(errorData.status_code).toBe(500);
     });
 
-    it('should handle non-Error exceptions with "Unknown error occurred" message', async () => {
+    it('should handle non-Error exceptions with the same generic message', async () => {
       const errorTool = new TestTool();
       // Throw a non-Error object (string, number, object, etc.)
-      const runSpy = vi.spyOn(errorTool as any, 'run').mockRejectedValue('Not an Error object');
+      vi.spyOn(errorTool as any, 'run').mockRejectedValue('Not an Error object');
 
       errorTool.installTo(mockServer);
       const handler = vi.mocked(mockServer.registerTool).mock.calls[0][2] as any;
 
       const result = await handler({ message: 'test', count: 1 });
 
-      expect(result.content[0].type).toBe('text');
+      expect(result.isError).toBe(true);
       const errorData = JSON.parse(result.content[0].text);
-      expect(errorData.error).toBe('Unknown error occurred');
+      expect(errorData.error).toBe('test-tool failed due to an unexpected internal error');
     });
 
     it('should handle thrown objects that are not Error instances', async () => {
       const errorTool = new TestTool();
       // Throw a plain object
-      const runSpy = vi.spyOn(errorTool as any, 'run').mockRejectedValue({ code: 500, msg: 'fail' });
+      vi.spyOn(errorTool as any, 'run').mockRejectedValue({ code: 500, msg: 'fail' });
 
       errorTool.installTo(mockServer);
       const handler = vi.mocked(mockServer.registerTool).mock.calls[0][2] as any;
 
       const result = await handler({ message: 'test', count: 1 });
 
+      expect(result.isError).toBe(true);
       const errorData = JSON.parse(result.content[0].text);
-      expect(errorData.error).toBe('Unknown error occurred');
+      expect(errorData.error).toBe('test-tool failed due to an unexpected internal error');
     });
 
     it('should handle null/undefined errors', async () => {
       const errorTool = new TestTool();
-      const runSpy = vi.spyOn(errorTool as any, 'run').mockRejectedValue(null);
+      vi.spyOn(errorTool as any, 'run').mockRejectedValue(null);
 
       errorTool.installTo(mockServer);
       const handler = vi.mocked(mockServer.registerTool).mock.calls[0][2] as any;
 
       const result = await handler({ message: 'test', count: 1 });
 
+      expect(result.isError).toBe(true);
       const errorData = JSON.parse(result.content[0].text);
-      expect(errorData.error).toBe('Unknown error occurred');
+      expect(errorData.error).toBe('test-tool failed due to an unexpected internal error');
     });
   });
 

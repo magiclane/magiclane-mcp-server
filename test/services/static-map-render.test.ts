@@ -11,14 +11,14 @@ import * as search from '../../src/services/search.js';
 import type { Coordinates } from '../../src/schemas/waypoints-parameters.js';
 
 // Mock the modules
-const originalFetchImageBuffer = requests.fetchImageBuffer;
 let mockImageResponse: any = null;
 
-vi.spyOn(requests, 'fetchImageBuffer').mockImplementation(async (url: string, payload: any): Promise<any> => {
+vi.spyOn(requests, 'fetchImageBuffer').mockImplementation(async (url: string, _payload: any): Promise<any> => {
   if (mockImageResponse) {
     return mockImageResponse;
   }
-  return originalFetchImageBuffer(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchImageBuffer call in test: ${url}`, status_code: 599 };
 });
 
 vi.spyOn(search, 'getCoordinateLocation').mockResolvedValue([4.9041, 52.3676] as Coordinates);
@@ -411,6 +411,26 @@ describe('Static Map Render Service', () => {
 
       expect(payload.viewport).toHaveProperty('width');
       expect(payload.viewport).toHaveProperty('height');
+    });
+
+    it('should handle a horizontal path (all points at the same latitude)', async () => {
+      mockImageResponse = new Uint8Array(Buffer.from('image'));
+
+      // Same latitude, differing longitude -> deltaLat === 0, deltaLon > 0, which must
+      // use the widest allowed aspect ratio instead of producing a NaN viewport.
+      const horizontalPath: number[][] = [
+        [0.0, 50.0],
+        [5.0, 50.0],
+      ];
+
+      await getRenderedPath(horizontalPath, 'image/jpeg');
+
+      const callArgs = vi.mocked(requests.fetchImageBuffer).mock.calls[0];
+      const payload = callArgs[1] as any;
+
+      expect(Number.isFinite(payload.viewport.width)).toBe(true);
+      expect(Number.isFinite(payload.viewport.height)).toBe(true);
+      expect(payload.viewport.width).toBeGreaterThan(payload.viewport.height);
     });
   });
 });

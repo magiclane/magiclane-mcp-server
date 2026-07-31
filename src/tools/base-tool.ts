@@ -86,9 +86,12 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
         try {
           return await this.run(args, extra);
         } catch (error) {
+          // Log the real message for operators, but return a generic message to the
+          // client so internal details (paths, stack fragments) never leak.
           this.log('error', error instanceof Error ? error.message : 'Unknown error occurred');
-          return this.textResponse({
-            error: error instanceof Error ? error.message : 'Unknown error occurred',
+          return this.errorResponse({
+            error: `${this.name} failed due to an unexpected internal error`,
+            status_code: 500,
           });
         }
       }
@@ -168,6 +171,23 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
   }
 
   /**
+   * Helper to create an error response.
+   *
+   * Serializes the error payload as JSON text (same shape the services return) and
+   * marks the result with `isError: true`, so MCP hosts and models can distinguish a
+   * failed call from a successful one instead of parsing the body.
+   *
+   * @param {unknown} error - Error payload (typically an ErrorResponse-shaped object)
+   * @returns {CallToolResult} CallToolResult flagged as an error
+   */
+  protected errorResponse(error: unknown): CallToolResult {
+    return {
+      content: [{ type: 'text', text: JSON.stringify(error) }],
+      isError: true,
+    };
+  }
+
+  /**
    * Helper to create an image response.
    *
    * Encodes binary image data as base64 for the MCP protocol. Use this for
@@ -181,6 +201,30 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
     const base64Image = Buffer.from(buffer).toString('base64');
     return {
       content: [{ type: 'image', data: base64Image, mimeType }],
+    };
+  }
+
+  /**
+   * Helper to create a combined image + text response.
+   *
+   * Returns the rendered image (base64-encoded) alongside a JSON text block
+   * carrying the structured data behind it (e.g. route/round-trip/isochrone
+   * details). Use this for rendering tools so a single call yields both the
+   * visual and its accompanying data, avoiding a separate tool call just to
+   * obtain the numeric details.
+   *
+   * @param {Uint8Array} buffer - Binary image data (typically from API responses)
+   * @param {unknown} data - Structured data to serialize as JSON text (will be stringified)
+   * @param {string} mimeType - MIME type of the image (default: 'image/png')
+   * @returns {CallToolResult} CallToolResult with image and text content blocks
+   */
+  protected imageWithTextResponse(buffer: Uint8Array, data: unknown, mimeType: string = 'image/png'): CallToolResult {
+    const base64Image = Buffer.from(buffer).toString('base64');
+    return {
+      content: [
+        { type: 'image', data: base64Image, mimeType },
+        { type: 'text', text: JSON.stringify(data) },
+      ],
     };
   }
 }

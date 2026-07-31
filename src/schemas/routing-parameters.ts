@@ -27,7 +27,7 @@ export const RoutingParametersSchema = z.object({
       '"car" (passenger car, default; supports type="fastest"|"shortest"|"scenic"), ' +
       '"lorry" or "truck" (heavy goods vehicle — set the `vehicle` field with dimensions/weight; ' +
       'supports type="fastest"|"shortest"|"scenic"), ' +
-      '"pedestrian" (walking; supports type="fastest"|"shortest"|"scenic"), ' +
+      '"pedestrian" (walking; supports type="fastest"|"shortest"), ' +
       '"bike" (bicycle — use `fitness_factor` and `vehicle.profile`; supports type="fastest"|"shortest"; ' +
       'type="economic" REQUIRES an eBike `vehicle.profile` (pedelec/spedelec variant); type="scenic" is NOT supported), ' +
       '"public" (public transport: bus/train/tram; supports type="fastest"|"shortest").'
@@ -41,9 +41,9 @@ export const RoutingParametersSchema = z.object({
       '`vehicle.profile` set to one of the eBike sub-profiles: ' +
       '"road_pedelec", "cross_pedelec", "city_pedelec", "mountain_pedelec" ' +
       '(or the "_spedelec" 45 km/h variants). Do NOT use for cars, trucks, regular bikes, or pedestrians). ' +
-      '"scenic" (prefer scenic roads at the cost of travel time; valid for car, truck/lorry, and pedestrian. ' +
-      'NOT valid for transport="bike" — bicycle routing has no scenic cost model. Use "fastest" for bikes ' +
-      'and tune `fitness_factor`/`vehicle.profile` instead).'
+      '"scenic" (prefer scenic roads at the cost of travel time; valid ONLY for motorized transports: ' +
+      'car and truck/lorry. For bike, pedestrian, and public it is silently coerced to "fastest" — ' +
+      'use "fastest" there and tune `fitness_factor`/`vehicle.profile` for bikes instead).'
   ),
 
   origin: WaypointLocationSchema.describe(
@@ -75,6 +75,9 @@ export const RoutingParametersSchema = z.object({
 
   number_of_routes: z
     .number()
+    .int()
+    .min(1)
+    .max(11)
     .default(ROUTING_DEFAULTS.NUMBER_OF_ROUTES)
     .describe(
       'Number of route alternatives to return, including the recommended primary route. ' +
@@ -84,6 +87,8 @@ export const RoutingParametersSchema = z.object({
 
   fitness_factor: z
     .number()
+    .min(0)
+    .max(1)
     .default(ROUTING_DEFAULTS.FITNESS_FACTOR)
     .describe(
       'Effort tolerance for bike and pedestrian routing, in [0.0, 1.0]. ' +

@@ -75,14 +75,14 @@ Supports operations:
       case 'create': {
         const validationResult = CreateGeofenceParametersSchema.safeParse(parameters);
         if (!validationResult.success) {
-          return this.textResponse({
+          return this.errorResponse({
             error: `Invalid parameters for create: ${validationResult.error.message}`,
             details: validationResult.error.issues,
           });
         }
         const result = await createGeofence(validationResult.data);
         if (isErrorResponse(result)) {
-          return this.textResponse(result);
+          return this.errorResponse(result);
         }
         return this.textResponse({
           success: true,
@@ -94,14 +94,14 @@ Supports operations:
       case 'read': {
         const validationResult = GetGeofencesParametersSchema.safeParse(parameters);
         if (!validationResult.success) {
-          return this.textResponse({
+          return this.errorResponse({
             error: `Invalid parameters for read: ${validationResult.error.message}`,
             details: validationResult.error.issues,
           });
         }
         const result = await getGeofenceAreas(validationResult.data);
         if (isErrorResponse(result)) {
-          return this.textResponse(result);
+          return this.errorResponse(result);
         }
         return this.textResponse({
           success: true,
@@ -113,14 +113,14 @@ Supports operations:
       case 'update': {
         const validationResult = UpdateGeofenceParametersSchema.safeParse(parameters);
         if (!validationResult.success) {
-          return this.textResponse({
+          return this.errorResponse({
             error: `Invalid parameters for update: ${validationResult.error.message}`,
             details: validationResult.error.issues,
           });
         }
         const result = await updateGeofence(validationResult.data);
         if (isErrorResponse(result)) {
-          return this.textResponse(result);
+          return this.errorResponse(result);
         }
         return this.textResponse({
           success: true,
@@ -132,14 +132,14 @@ Supports operations:
       case 'delete': {
         const validationResult = DeleteGeofenceParametersSchema.safeParse(parameters);
         if (!validationResult.success) {
-          return this.textResponse({
+          return this.errorResponse({
             error: `Invalid parameters for delete: ${validationResult.error.message}`,
             details: validationResult.error.issues,
           });
         }
         const result = await deleteGeofence(validationResult.data);
         if (isErrorResponse(result)) {
-          return this.textResponse(result);
+          return this.errorResponse(result);
         }
         return this.textResponse({
           success: true,
@@ -151,7 +151,7 @@ Supports operations:
       case 'check_point': {
         const validationResult = CheckPointsInGeofencesSchema.safeParse(parameters);
         if (!validationResult.success) {
-          return this.textResponse({
+          return this.errorResponse({
             error: `Invalid parameters for check_point: ${validationResult.error.message}`,
             details: validationResult.error.issues,
             received: parameters,
@@ -160,7 +160,7 @@ Supports operations:
 
         const result = await checkPointsInGeofences(validationResult.data);
         if (isErrorResponse(result)) {
-          return this.textResponse(result);
+          return this.errorResponse(result);
         }
         return this.textResponse({
           success: true,
@@ -170,7 +170,7 @@ Supports operations:
       }
 
       default:
-        return this.textResponse({ error: `Unknown operation: ${operation}` });
+        return this.errorResponse({ error: `Unknown operation: ${operation}`, status_code: 400 });
     }
   }
 }

@@ -96,3 +96,45 @@ describe('validateApiKeyExpiration', () => {
     expect(warnSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('config VERBOSE parsing', () => {
+  const savedApiKey = process.env.MAGICLANE_API_KEY;
+  const savedVerbose = process.env.VERBOSE;
+
+  afterEach(() => {
+    process.env.MAGICLANE_API_KEY = savedApiKey;
+    if (savedVerbose === undefined) {
+      delete process.env.VERBOSE;
+    } else {
+      process.env.VERBOSE = savedVerbose;
+    }
+    vi.resetModules();
+  });
+
+  /**
+   * Re-imports the env module with a given VERBOSE value so the schema's
+   * VERBOSE transform runs and produces a fresh `config`. A non-JWT API key is
+   * used so the expiration check is a no-op.
+   */
+  const loadConfig = async (verbose: string | undefined) => {
+    process.env.MAGICLANE_API_KEY = 'test-key';
+    if (verbose === undefined) {
+      delete process.env.VERBOSE;
+    } else {
+      process.env.VERBOSE = verbose;
+    }
+    vi.resetModules();
+    const mod = await import('../../src/config/env.js');
+    return mod.config;
+  };
+
+  it.each(['true', 'TRUE', 'True', '1', 'yes', 'on'])('parses VERBOSE=%s as true', async (value) => {
+    const config = await loadConfig(value);
+    expect(config.VERBOSE).toBe(true);
+  });
+
+  it.each(['false', '0', 'no', 'off', 'nope', ''])('parses VERBOSE=%s as false', async (value) => {
+    const config = await loadConfig(value);
+    expect(config.VERBOSE).toBe(false);
+  });
+});

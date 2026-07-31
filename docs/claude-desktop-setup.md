@@ -104,7 +104,7 @@ Open the configuration file and add the Magic Lane MCP Server configuration:
   "mcpServers": {
     "MagicLaneServer": {
       "command": "npx",
-      "args": ["-y", "@magiclane/mcp-server@latest"],
+      "args": ["-y", "-p", "@magiclane/mcp-server", "magiclane-mcp"],
       "env": {
         "MAGICLANE_API_KEY": "your_api_key"
       }
@@ -120,7 +120,7 @@ Open the configuration file and add the Magic Lane MCP Server configuration:
   "mcpServers": {
     "MagicLaneServer": {
       "command": "docker",
-      "args": ["run", "--rm", "-e", "MAGICLANE_API_KEY=your_api_key", "magiclane-mcp-server:latest"]
+      "args": ["run", "--rm", "-i", "-e", "MAGICLANE_API_KEY=your_api_key", "magiclane-mcp-server:latest"]
     }
   }
 }

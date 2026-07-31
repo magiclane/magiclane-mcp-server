@@ -75,6 +75,11 @@ describe('Utility Functions', () => {
     it('should handle p1 (maximum)', () => {
       expect(percentile([5, 10, 15], 1)).toBe(15);
     });
+
+    it('should return 0 when the computed index is out of range (defensive ?? guard)', () => {
+      // p > 1 pushes Math.ceil((len - 1) * p) past the last index, so sorted[index] is undefined
+      expect(percentile([5, 10, 15], 2)).toBe(0);
+    });
   });
 
   describe('recordToolExecution()', () => {
@@ -280,7 +285,7 @@ describe('MapHTTPServer – Health Endpoint', () => {
     const response = await fetch(`${baseUrl}/health`);
     expect(response.status).toBe(200);
 
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.status).toBe('healthy');
     expect(body.pattern).toBe('stateless');
     expect(body.version).toBeDefined();
@@ -296,7 +301,7 @@ describe('MapHTTPServer – Health Endpoint', () => {
 
   it('should return valid ISO timestamp', async () => {
     const response = await fetch(`${baseUrl}/health`);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     const parsed = new Date(body.timestamp);
     expect(parsed.getTime()).not.toBeNaN();
   });
@@ -398,7 +403,7 @@ describe('MapHTTPServer – Authentication', () => {
     });
 
     expect(response.status).toBe(401);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Unauthorized');
     expect(body.error.message).toContain('magiclane-api-key');
   });
@@ -408,7 +413,7 @@ describe('MapHTTPServer – Authentication', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-valid-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -426,6 +431,45 @@ describe('MapHTTPServer – Authentication', () => {
     expect(response.status).not.toBe(401);
   });
 
+  it('should reject /mcp requests with a WRONG API key with 401', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // Non-empty but not the configured key - presence alone must not authorize.
+        'magiclane-api-key': 'some-other-key',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1 }),
+    });
+
+    expect(response.status).toBe(401);
+    const body = (await response.json()) as any;
+    expect(body.error.message).toContain('Unauthorized');
+  });
+
+  it('should reject every key when no API key is configured on the server', async () => {
+    // With an empty configured key, isAuthorizedKey must fail closed (never
+    // "empty matches empty" or a timingSafeEqual crash on zero-length buffers).
+    const { config } = await import('../../src/config/env.js');
+    const savedKey = config.MAGICLANE_API_KEY;
+    (config as any).MAGICLANE_API_KEY = '';
+
+    try {
+      const response = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'magiclane-api-key': 'test-api-key-123',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1 }),
+      });
+
+      expect(response.status).toBe(401);
+    } finally {
+      (config as any).MAGICLANE_API_KEY = savedKey;
+    }
+  });
+
   it('should reject requests with empty API key header', async () => {
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -437,6 +481,49 @@ describe('MapHTTPServer – Authentication', () => {
     });
 
     expect(response.status).toBe(401);
+  });
+
+  it('should accept /mcp requests with a Bearer Authorization header', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // No magiclane-api-key header; key supplied via the Authorization: Bearer <key> scheme
+        Authorization: 'Bearer test-api-key-123',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1 }),
+    });
+
+    // Key extracted from the Bearer scheme -> auth passes (not 401)
+    expect(response.status).not.toBe(401);
+  });
+
+  it('should accept /mcp requests with a raw Authorization header (no Bearer prefix)', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        // Raw key with no "Bearer " prefix is used verbatim
+        Authorization: 'test-api-key-123',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize', id: 1 }),
+    });
+
+    // Key extracted verbatim -> auth passes (not 401)
+    expect(response.status).not.toBe(401);
+  });
+
+  it('returns id:null in the 401 body when an unauthenticated request has no id', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      // No api key -> 401; body has no `id` -> the `?? null` fallback is exercised
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'initialize' }),
+    });
+
+    expect(response.status).toBe(401);
+    const body = (await response.json()) as any;
+    expect(body.id).toBeNull();
   });
 });
 
@@ -470,13 +557,13 @@ describe('MapHTTPServer – Origin Validation (wildcard CORS)', () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'https://evil.com',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'test', id: 1 }),
     });
 
     expect(response.status).toBe(403);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Origin not allowed');
   });
 
@@ -485,7 +572,7 @@ describe('MapHTTPServer – Origin Validation (wildcard CORS)', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -530,13 +617,13 @@ describe('MapHTTPServer – Origin Validation (specific origin)', () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'https://evil.com',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'test', id: 1 }),
     });
 
     expect(response.status).toBe(403);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Origin not allowed');
   });
 
@@ -546,7 +633,7 @@ describe('MapHTTPServer – Origin Validation (specific origin)', () => {
       headers: {
         'Content-Type': 'application/json',
         Origin: 'https://trusted.example.com',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -595,13 +682,13 @@ describe('MapHTTPServer – Request Size Validation', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: oversizedBody,
     });
 
     expect(response.status).toBe(413);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Request too large');
   });
 
@@ -610,7 +697,7 @@ describe('MapHTTPServer – Request Size Validation', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -651,13 +738,13 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'text/plain',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: 'not json',
     });
 
     expect(response.status).toBe(400);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Content-Type must be application/json');
   });
 
@@ -666,7 +753,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -681,7 +768,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
     });
 
     expect(response.status).toBe(406);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.jsonrpc).toBe('2.0');
     // 406 in stateless mode returns a JSON-RPC error, not a result
     expect(body.error).toBeDefined();
@@ -693,7 +780,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -714,7 +801,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -728,7 +815,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       }),
     });
     expect(response.status).toBe(406);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     // 406 responses return a JSON-RPC error, not a result
     expect(body.jsonrpc).toBe('2.0');
     expect(body.error).toBeDefined();
@@ -737,22 +824,22 @@ describe('MapHTTPServer – MCP Endpoint', () => {
   it('should return 405 for GET /mcp', async () => {
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'GET',
-      headers: { 'magiclane-api-key': 'test-key' },
+      headers: { 'magiclane-api-key': 'test-api-key-123' },
     });
 
     expect(response.status).toBe(405);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Method not allowed');
   });
 
   it('should return 405 for DELETE /mcp', async () => {
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'DELETE',
-      headers: { 'magiclane-api-key': 'test-key' },
+      headers: { 'magiclane-api-key': 'test-api-key-123' },
     });
 
     expect(response.status).toBe(405);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Method not allowed');
   });
 
@@ -761,20 +848,20 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'test', id: 1 }),
     });
 
     expect(response.status).toBe(405);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Method not allowed');
   });
 
   it('should set Allow header on 405 responses', async () => {
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'GET',
-      headers: { 'magiclane-api-key': 'test-key' },
+      headers: { 'magiclane-api-key': 'test-api-key-123' },
     });
 
     expect(response.status).toBe(405);
@@ -786,7 +873,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -809,7 +896,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: '{invalid json',
     });
@@ -823,7 +910,7 @@ describe('MapHTTPServer – MCP Endpoint', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: '',
     });
@@ -907,11 +994,11 @@ describe('MapHTTPServer – 404 Fallback', () => {
 
   it('should return 404 for unknown GET routes', async () => {
     const response = await fetch(`${baseUrl}/nonexistent`, {
-      headers: { 'magiclane-api-key': 'test-key' },
+      headers: { 'magiclane-api-key': 'test-api-key-123' },
     });
 
     expect(response.status).toBe(404);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Endpoint not found');
     expect(body.jsonrpc).toBe('2.0');
   });
@@ -921,22 +1008,22 @@ describe('MapHTTPServer – 404 Fallback', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({ test: true }),
     });
 
     expect(response.status).toBe(404);
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body.error.message).toContain('Endpoint not found');
   });
 
   it('should return JSON-RPC error format for 404', async () => {
     const response = await fetch(`${baseUrl}/does-not-exist`, {
-      headers: { 'magiclane-api-key': 'test-key' },
+      headers: { 'magiclane-api-key': 'test-api-key-123' },
     });
 
-    const body = await response.json();
+    const body = (await response.json()) as any;
     expect(body).toHaveProperty('jsonrpc', '2.0');
     expect(body).toHaveProperty('error');
     expect(body).toHaveProperty('id', null);
@@ -966,7 +1053,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -981,7 +1068,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
     });
 
     expect(initResponse.status).toBe(406);
-    const initBody = await initResponse.json();
+    const initBody = (await initResponse.json()) as any;
     // 406 in stateless mode returns a JSON-RPC error
     expect(initBody.jsonrpc).toBe('2.0');
     expect(initBody.error).toBeDefined();
@@ -994,7 +1081,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'magiclane-api-key': 'test-key',
+          'magiclane-api-key': 'test-api-key-123',
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -1011,7 +1098,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'magiclane-api-key': 'test-key',
+          'magiclane-api-key': 'test-api-key-123',
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -1029,8 +1116,8 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
     expect(res1.status).toBe(406);
     expect(res2.status).toBe(406);
 
-    const body1 = await res1.json();
-    const body2 = await res2.json();
+    const body1 = (await res1.json()) as any;
+    const body2 = (await res2.json()) as any;
 
     // Both requests should return valid JSON-RPC responses without interfering
     expect(body1.jsonrpc).toBe('2.0');
@@ -1044,7 +1131,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1069,7 +1156,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1081,7 +1168,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
 
     // The MCP server should handle unknown methods
     expect(response.status).toBeDefined();
-    const body = await response.json();
+    const body = (await response.json()) as any;
     // Should have an error in the response
     expect(body.error).toBeDefined();
   });
@@ -1091,7 +1178,7 @@ describe('MapHTTPServer – MCP Protocol Integration', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1126,7 +1213,7 @@ describe('MapHTTPServer – Edge Cases', () => {
       fetch(`${baseUrl}/health`).then(async (r) => ({
         index: i,
         status: r.status,
-        body: await r.json(),
+        body: (await r.json()) as any,
       }))
     );
 
@@ -1154,17 +1241,17 @@ describe('MapHTTPServer – Edge Cases', () => {
       }),
       // 404 - Unknown route
       fetch(`${baseUrl}/unknown`, {
-        headers: { 'magiclane-api-key': 'key' },
+        headers: { 'magiclane-api-key': 'test-api-key-123' },
       }),
       // 405 - Wrong method
       fetch(`${baseUrl}/mcp`, {
         method: 'GET',
-        headers: { 'magiclane-api-key': 'key' },
+        headers: { 'magiclane-api-key': 'test-api-key-123' },
       }),
     ]);
 
     for (const response of responses) {
-      const body = await response.json();
+      const body = (await response.json()) as any;
       expect(body).toHaveProperty('jsonrpc', '2.0');
       expect(body).toHaveProperty('error');
       expect(body.error).toHaveProperty('code');
@@ -1178,7 +1265,7 @@ describe('MapHTTPServer – Edge Cases', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify([{ jsonrpc: '2.0', method: 'test', id: 1 }]),
     });
@@ -1192,7 +1279,7 @@ describe('MapHTTPServer – Edge Cases', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify(42),
     });
@@ -1287,7 +1374,7 @@ describe('MapHTTPServer – Metrics Duration Tracking', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1319,7 +1406,7 @@ describe('MapHTTPServer – Metrics Duration Tracking', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1338,6 +1425,87 @@ describe('MapHTTPServer – Metrics Duration Tracking', () => {
 
     // Should have shifted oldest entry to stay at 1000
     expect(metrics.requestDuration.length).toBeLessThanOrEqual(1000);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────
+// MapHTTPServer – maskSensitiveParams & handleMcpRequest (branch coverage)
+// ──────────────────────────────────────────────────────────────
+describe('MapHTTPServer – branch coverage (direct invocation)', () => {
+  type MaskHost = { maskSensitiveParams(body: unknown): any };
+  type McpHost = {
+    createMcpServer(): unknown;
+    handleMcpRequest(req: unknown, res: unknown): Promise<void>;
+  };
+
+  function mockRes(headersSent = false) {
+    return {
+      setHeader: vi.fn(),
+      once: vi.fn(),
+      headersSent,
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+    };
+  }
+
+  it('maskSensitiveParams returns non-object input unchanged (early return)', () => {
+    const server = new MapHTTPServer(0, '127.0.0.1') as unknown as MaskHost;
+    expect(server.maskSensitiveParams(null)).toBeNull();
+    expect(server.maskSensitiveParams('a string')).toBe('a string');
+    expect(server.maskSensitiveParams(42)).toBe(42);
+  });
+
+  it('maskSensitiveParams masks apiKey/token and leaves other params intact', () => {
+    const server = new MapHTTPServer(0, '127.0.0.1') as unknown as MaskHost;
+
+    const masked = server.maskSensitiveParams({ params: { apiKey: 'secret', token: 'tok', keep: 'ok' } });
+    expect(masked.params.apiKey).toBe('***MASKED***');
+    expect(masked.params.token).toBe('***MASKED***');
+    expect(masked.params.keep).toBe('ok');
+
+    const noSecrets = server.maskSensitiveParams({ params: { foo: 'bar' } });
+    expect(noSecrets.params.foo).toBe('bar');
+    expect(noSecrets.params.apiKey).toBeUndefined();
+  });
+
+  it('handleMcpRequest: non-Error throw -> 500 with id:null and a generated request id', async () => {
+    const server = new MapHTTPServer(0, '127.0.0.1');
+    vi.spyOn(server as unknown as McpHost, 'createMcpServer').mockReturnValue({
+      connect: vi.fn().mockRejectedValue('plain string failure'),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const res = mockRes(false);
+    // No mcpRequestId -> randomUUID() branch; body has no `id` -> `?? null` branch
+    const req = { body: {} };
+
+    await (server as unknown as McpHost).handleMcpRequest(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jsonrpc: '2.0',
+        error: expect.objectContaining({ message: 'An internal server error occurred.' }),
+        id: null,
+      })
+    );
+  });
+
+  it('handleMcpRequest: does not write a body when headers were already sent', async () => {
+    const server = new MapHTTPServer(0, '127.0.0.1');
+    vi.spyOn(server as unknown as McpHost, 'createMcpServer').mockReturnValue({
+      connect: vi.fn().mockRejectedValue(new Error('boom')),
+      close: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const res = mockRes(true);
+    const req = { body: { id: 1 } };
+
+    await (server as unknown as McpHost).handleMcpRequest(req, res);
+
+    // headersSent === true -> the `if (!res.headersSent)` block is skipped
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).not.toHaveBeenCalled();
   });
 });
 
@@ -1366,7 +1534,7 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',
@@ -1398,7 +1566,7 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'magiclane-api-key': 'test-key',
+        'magiclane-api-key': 'test-api-key-123',
       },
       body: JSON.stringify(deeplyNested),
     });
@@ -1421,7 +1589,7 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'magiclane-api-key': 'test-key',
+          'magiclane-api-key': 'test-api-key-123',
         },
         body: JSON.stringify({
           jsonrpc: '2.0',
@@ -1436,7 +1604,7 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
       });
 
       expect(response.status).toBe(500);
-      const body = await response.json();
+      const body = (await response.json()) as any;
       expect(body.jsonrpc).toBe('2.0');
       expect(body.error).toBeDefined();
       expect(body.error.message).toBe('An internal server error occurred.');
@@ -1481,7 +1649,7 @@ describe('MapHTTPServer – onClose cleanup error path', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'magiclane-api-key': 'test-key',
+          'magiclane-api-key': 'test-api-key-123',
           Connection: 'close', // force connection teardown
         },
         body: JSON.stringify({
@@ -1785,6 +1953,27 @@ describe('MapHTTPServer – main() entrypoint', () => {
     });
 
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Fatal error in main()'));
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it('should run the module-level catch (log fatal error + exit 1) when main() rejects', async () => {
+    delete process.env.NODE_ENV; // enable the top-level auto-start branch
+    process.env.MCP_PORT = '70000'; // out of range -> app.listen() throws -> start() rejects -> main() rejects
+    process.env.MCP_HOST = '127.0.0.1';
+
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation(((_code?: number) => undefined) as typeof process.exit);
+
+    // Importing runs the module-level `main().catch(...)` wrapper that logs the
+    // fatal error and calls process.exit(1).
+    await importFresh();
+
+    // Wait for main()'s rejection to propagate to the module-level catch handler.
+    for (let i = 0; i < 50 && exitSpy.mock.calls.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 });

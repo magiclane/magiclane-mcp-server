@@ -17,7 +17,8 @@ import { z } from 'zod';
  * Cross-field rules enforced via description text (the underlying engine validates them):
  *  - `type="economic"` is valid ONLY when `transport="bike"` AND `vehicle.profile`
  *    is a pedelec/spedelec eBike variant (e.g. `"city_pedelec"`).
- *  - `type="scenic"` is NOT valid for `transport="bike"`.
+ *  - `type="scenic"` is valid ONLY for motorized transports (car, truck/lorry);
+ *    for bike, pedestrian, and public it is silently coerced to `fastest`.
  *  - `vehicle` is required for trucks (dimensions/weight) and for electric vehicles
  *    (`vehicle.fuel="electric"` plus a `vehicle.ev` block).
  *  - When both top-level `profile` and `vehicle.profile` are set, `vehicle.profile` wins.
@@ -35,8 +36,8 @@ export const RoundTripParametersSchema = z.object({
       '"economic" — energy-minimizing cost model; VALID ONLY for e-bikes (requires transport="bike" AND ' +
       '`vehicle.profile` set to a pedelec/spedelec sub-profile such as "city_pedelec"). Range units same as "fastest". ' +
       'Do NOT use for cars, trucks, regular bikes, or pedestrians. ' +
-      '"scenic" — prefers scenic roads; valid for car, truck/lorry, and pedestrian. ' +
-      'NOT valid for transport="bike". Range units same as "fastest".'
+      '"scenic" — prefers scenic roads; valid ONLY for motorized transports (car, truck/lorry). ' +
+      'For bike, pedestrian, and public it is silently coerced to "fastest". Range units same as "fastest".'
   ),
 
   departure: WaypointLocationSchema.describe(
@@ -51,15 +52,6 @@ export const RoundTripParametersSchema = z.object({
       'Road features to exclude. Array of zero or more of: ' +
         '"highway", "toll", "ferry", "unpaved", "turnaround", "traffic", "roadblocks". ' +
         'Empty array (default) means avoid nothing.'
-    ),
-
-  number_of_routes: z
-    .number()
-    .default(ROUND_TRIP_DEFAULTS.NUMBER_OF_ROUTES)
-    .describe(
-      'Number of distinct loop variants to return. ' +
-        'Range: 1-3 for car/truck/bike/pedestrian; 1-11 for transport="public". Default 1. ' +
-        'Use >1 to offer the user a few different loops of similar length.'
     ),
 
   terrain: z

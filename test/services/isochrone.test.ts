@@ -10,14 +10,14 @@ import * as requests from '../../src/utils/requests.js';
 import * as search from '../../src/services/search.js';
 
 // Mock the requests module
-const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
 
-vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, _payload: any): Promise<any> => {
   if (mockApiResponse) {
     return mockApiResponse;
   }
-  return originalFetchApiResponse(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
 });
 
 // Mock search service so coordinate/text departure resolution never hits real APIs
@@ -306,9 +306,55 @@ describe('Isochrone Service', () => {
     expect(result).toBeDefined();
     expect(result).not.toHaveProperty('error');
     if (!('error' in result)) {
-      expect(result).toBeInstanceOf(Uint8Array);
-      expect(result.length).toBeGreaterThan(0);
+      // getIsochroneFrame now returns the rendered image plus the isochrone details.
+      expect(result.image).toBeInstanceOf(Uint8Array);
+      expect(result.image.length).toBeGreaterThan(0);
+      expect(result.info).toBeDefined();
+      expect(result.info.points).toBeDefined();
     }
+  });
+
+  it('should propagate rendering errors from getIsochroneFrame', async () => {
+    mockApiResponse = {
+      routes: [
+        {
+          distance: 15000,
+          time: 900,
+          bbox: [2.2, 48.7, 2.5, 49.0],
+          points: {
+            type: 'polyline',
+            polyline: 'u{~vFswjM_@_@_@_@',
+            coordinates: [
+              [2.3, 48.8, 0],
+              [2.4, 48.9, 0],
+              [2.3, 48.8, 0],
+            ],
+          },
+        },
+      ],
+    };
+
+    vi.spyOn(await import('../../src/services/static-map-render.js'), 'getRenderedPath').mockResolvedValue({
+      error: 'Rendering service unavailable',
+      status_code: 502,
+    } as any);
+
+    const parameters: IsochroneParameters = {
+      transport: 'car',
+      type: 'fastest',
+      departure: {
+        coordinates: { longitude: 2.3522, latitude: 48.8566 },
+      },
+      ranges: [900],
+      avoid: [],
+      locale: 'en',
+    };
+
+    const result = await getIsochroneFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Rendering service unavailable');
+    expect((result as any).status_code).toBe(502);
   });
 
   it('should handle errors in isochrone frame generation', async () => {

@@ -143,7 +143,7 @@ describe('Stop Optimization Service', () => {
       .mockResolvedValueOnce(cancelledStatus)
       .mockResolvedValueOnce(mockSolutionResponse);
 
-    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+    await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
     expect(requests.fetchGetApiResponse).toHaveBeenCalled();
   });

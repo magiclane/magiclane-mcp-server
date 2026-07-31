@@ -4,31 +4,20 @@
  */
 
 import 'dotenv/config';
-import type { AxiosError } from 'axios';
 import type { ErrorResponse } from '../types/index.js';
-import { httpPipeline } from './httpPipeline.js';
-import { config } from '../config/env.js';
-import { ERROR_CONFIG } from '../config/constants.js';
 
 /**
- * Type guard to check if an error is an AxiosError.
+ * Resolves the default request timeout in milliseconds.
  *
- * Validates whether an unknown error object is a genuine Axios HTTP error,
- * enabling safe access to Axios-specific error properties like response,
- * request, and error codes.
- *
- * @param {unknown} error - Unknown error object to check
- * @returns {boolean} True if the error is an AxiosError, false otherwise
- *
- * @internal
+ * Honors the `HTTP_TIMEOUT_SECONDS` environment variable (also validated by the
+ * config module) and falls back to 30 seconds. Read per call - not at module load -
+ * so tests and long-lived processes see environment changes, and deliberately read
+ * from `process.env` rather than the config module to avoid triggering full
+ * environment validation on import in contexts that only need HTTP helpers.
  */
-function isAxiosError(error: unknown): error is AxiosError {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'isAxiosError' in error &&
-    (error as AxiosError).isAxiosError === true
-  );
+function defaultTimeoutMs(): number {
+  const seconds = Number(process.env.HTTP_TIMEOUT_SECONDS);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 30000;
 }
 
 /**
@@ -47,146 +36,237 @@ export function wrapError(prefix: string, err: ErrorResponse): ErrorResponse {
 }
 
 /**
+ * Handles all error types from fetch requests and returns standardized ErrorResponse.
+ *
+ * This function categorizes errors into:
+ * - Timeout errors (AbortError)
+ * - Connection errors (ECONNREFUSED, connection failures)
+ * - Generic unexpected errors
+ *
+ * @param {unknown} err - The value caught from a fetch request (usually an Error, but
+ *   anything can be thrown - non-Error values are stringified defensively)
+ * @returns {ErrorResponse} Standardized error response with appropriate error message
+ */
+export function handleFetchError(err: unknown): ErrorResponse {
+  const name = err instanceof Error ? err.name : '';
+  const message = err instanceof Error ? err.message : String(err);
+
+  if (name === 'AbortError') {
+    return createErrorResponse('Request timed out', 408);
+  }
+
+  // Node fetch connection errors surface as TypeError
+  if (message && /ECONNREFUSED|connect ECONNREFUSED|fetch failed/i.test(message)) {
+    return createErrorResponse('Connection to the server failed', 503);
+  }
+
+  return createErrorResponse(`Unexpected error: ${message}`, 500);
+}
+
+/**
  * Creates a new ErrorResponse with a message and HTTP status code.
  *
  * Use this to generate standardized error responses for validation failures,
  * business logic errors, or any application-specific error conditions. Follows
  * HTTP status code conventions for consistent error categorization.
  *
- * @param {string} message - Human-readable error message describing what went wrong
- * @param {number} statusCode - HTTP status code (400 for client errors, 404 for not found, 500 for server errors, etc.)
+ * @param {string} error_message - Human-readable error message describing what went wrong
+ * @param {number} status_code - HTTP status code (400 for client errors, 404 for not found, 500 for server errors, etc.)
  * @returns {ErrorResponse} New error response object with standardized structure
  */
-export function createErrorResponse(message: string, statusCode: number): ErrorResponse {
-  return { error: message, status_code: statusCode };
+export function createErrorResponse(error_message: string, status_code: number): ErrorResponse {
+  return { error: `${error_message}`, status_code: status_code };
 }
 
 /**
- * Handles Axios errors and returns a standardized ErrorResponse.
+ * Parses a fetch response body as JSON, tolerant of empty bodies and a leading BOM.
  *
- * Categorizes HTTP errors by type (timeout, connection refused, HTTP status codes, network errors)
- * and transforms them into consistent ErrorResponse objects. Truncates lengthy error details
- * to prevent log overflow while preserving essential debugging information.
+ * Reads the body as text (rather than using `res.json()` directly) so that a leading
+ * byte-order mark is stripped and an empty body resolves to an empty object instead
+ * of throwing an opaque JSON parse error.
  *
- * @param {unknown} error - Unknown error object, typically from an Axios request
- * @returns {ErrorResponse} Standardized ErrorResponse with categorized error message and appropriate status code
- *
- * @internal
+ * @param {{ text(): Promise<string> }} res - Fetch response (or compatible object exposing text())
+ * @returns {Promise<T>} Parsed JSON payload
  */
-function handleAxiosError(error: unknown): ErrorResponse {
-  if (isAxiosError(error)) {
-    if (error.code === 'ECONNABORTED') {
-      return createErrorResponse(`Request timed out after ${config.HTTP_TIMEOUT_SECONDS} seconds`, 408);
-    }
-    if (error.code === 'ECONNREFUSED') {
-      return createErrorResponse('Connection to the server failed - service may be unavailable', 503);
-    }
-    if (error.response) {
-      const { status, statusText, data } = error.response;
-      let details: string;
-      if (!data) {
-        details = 'No details';
-      } else if (typeof data === 'string') {
-        details = data;
-      } else if (typeof data === 'object') {
-        if (data instanceof Uint8Array || data instanceof ArrayBuffer) {
-          details = new TextDecoder().decode(data);
-        } else {
-          details = 'error' in data ? JSON.stringify(data.error) : JSON.stringify(data);
-        }
-      } else {
-        details = String(data);
-      }
-      const truncatedDetails =
-        details.length > ERROR_CONFIG.MAX_DETAILS_LENGTH
-          ? details.slice(0, ERROR_CONFIG.MAX_DETAILS_LENGTH) + ERROR_CONFIG.TRUNCATION_SUFFIX
-          : details;
-      return createErrorResponse(`HTTP ${status} ${statusText}: ${truncatedDetails}`, status);
-    }
-    if (error.request) {
-      return createErrorResponse(`Network error: No response received - ${error.message}`, 503);
-    }
-    return createErrorResponse(`Request error: ${error.message}`, 500);
+async function parseJsonResponse<T>(res: { text(): Promise<string> }): Promise<T> {
+  let text = await res.text();
+  if (text.charCodeAt(0) === 0xfeff) {
+    text = text.slice(1);
   }
-  return createErrorResponse(`Unexpected error: ${String(error)}`, 500);
+  text = text.trim();
+  return (text === '' ? {} : JSON.parse(text)) as T;
 }
 
 /**
  * Performs HTTP POST request to MagicLane API with JSON response handling.
  *
- * Executes a POST request through the HTTP pipeline, which automatically handles:
- * - Authentication (API key injection)
- * - Retry logic with exponential backoff
- * - Request/response logging
- * - Timeout management
+ * Executes a POST request using the native fetch API with automatic authentication
+ * (API key injection) and JSON serialization of the payload. An AbortController
+ * enforces a request timeout that can be overridden per call via `customTimeout`.
  *
  * @param {string} url - The API endpoint URL (use constants from API_ENDPOINTS)
  * @param {object} payload - The request payload data (will be serialized as JSON)
+ * @param {number} [customTimeout] - Optional request timeout in milliseconds (defaults to 30000)
  * @returns {Promise<T | ErrorResponse>} Promise resolving to parsed API response data or standardized error
  */
-export async function fetchApiResponse<T>(url: string, payload: object): Promise<T | ErrorResponse> {
+export async function fetchApiResponse<T>(
+  url: string,
+  payload: object,
+  customTimeout?: number
+): Promise<T | ErrorResponse> {
+  if (!process.env.MAGICLANE_API_KEY) {
+    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = customTimeout ?? defaultTimeoutMs();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
-    const response = await httpPipeline.post(url, payload, {
+    const res = await fetch(url, {
+      method: 'POST',
       headers: {
+        Authorization: process.env.MAGICLANE_API_KEY,
+        Accept: 'application/json, text/plain, */*',
         'Content-Type': 'application/json',
+        'User-Agent': 'typescript-client/1.0.0',
       },
-      timeout: config.HTTP_TIMEOUT_SECONDS * 1000, // Convert seconds to milliseconds
+      body: JSON.stringify(payload),
+      signal: controller.signal,
     });
 
-    return response.data as T;
-  } catch (error: unknown) {
-    return handleAxiosError(error);
+    if (!res.ok) {
+      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
+    }
+
+    return await parseJsonResponse<T>(res);
+  } catch (err) {
+    return handleFetchError(err);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 /**
  * Performs HTTP GET request to MagicLane API with JSON response handling.
  *
- * Executes a GET request through the HTTP pipeline with automatic authentication,
- * retries, and logging. Typically used for status checks, data retrieval, and
- * polling operations that don't require a request body.
+ * Executes a GET request using the native fetch API with automatic authentication.
+ * Typically used for status checks, data retrieval, and polling operations that
+ * don't require a request body. Uses an AbortController to enforce a timeout.
  *
  * @param {string} url - The API endpoint URL (use constants from API_ENDPOINTS)
  * @returns {Promise<T | ErrorResponse>} Promise resolving to parsed API response data or standardized error
  */
 export async function fetchGetApiResponse<T>(url: string): Promise<T | ErrorResponse> {
+  if (!process.env.MAGICLANE_API_KEY) {
+    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
+
   try {
-    const response = await httpPipeline.get(url, {
+    const res = await fetch(url, {
+      method: 'GET',
       headers: {
-        'Content-Type': 'application/json',
+        Authorization: process.env.MAGICLANE_API_KEY,
+        Accept: 'application/json, text/plain, */*',
+        'User-Agent': 'typescript-client/1.0.0',
       },
-      timeout: config.HTTP_TIMEOUT_SECONDS * 1000, // Convert seconds to milliseconds
+      signal: controller.signal,
     });
 
-    return response.data as T;
-  } catch (error: unknown) {
-    return handleAxiosError(error);
+    if (!res.ok) {
+      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
+    }
+
+    return await parseJsonResponse<T>(res);
+  } catch (err) {
+    return handleFetchError(err);
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 /**
  * Performs HTTP POST request to MagicLane API with binary response handling.
  *
- * Executes a POST request configured to receive binary data (ArrayBuffer) instead of JSON.
- * Uses the HTTP pipeline for authentication, retries, and logging. Specifically designed
- * for map rendering, image generation, and other binary content endpoints.
+ * Executes a POST request configured to receive binary data instead of JSON.
+ * Uses the native fetch API for authentication and payload serialization.
+ * Specifically designed for map rendering, image generation, and other binary
+ * content endpoints.
  *
  * @param {string} url - The API endpoint URL (typically map rendering endpoints)
  * @param {object} payload - The request payload data (map parameters, styling options, etc.)
  * @returns {Promise<Uint8Array | ErrorResponse>} Promise resolving to binary image data as Uint8Array, or standardized error
  */
 export async function fetchImageBuffer(url: string, payload: object): Promise<Uint8Array | ErrorResponse> {
+  if (!process.env.MAGICLANE_API_KEY) {
+    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
+
   try {
-    const response = await httpPipeline.post(url, payload, {
+    const res = await fetch(url, {
+      method: 'POST',
       headers: {
+        Authorization: process.env.MAGICLANE_API_KEY,
+        Accept: 'application/json, text/plain, */*',
         'Content-Type': 'application/json',
+        'User-Agent': 'typescript-client/1.0.0',
       },
-      timeout: config.HTTP_TIMEOUT_SECONDS * 1000, // Convert seconds to milliseconds
-      responseType: 'arraybuffer',
+      body: JSON.stringify(payload),
+      signal: controller.signal,
     });
 
-    return new Uint8Array(response.data);
-  } catch (error: unknown) {
-    return handleAxiosError(error);
+    if (!res.ok) {
+      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
+    }
+
+    const buffer = await res.arrayBuffer();
+    return new Uint8Array(buffer);
+  } catch (err) {
+    return handleFetchError(err);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Performs HTTP GET request that returns binary data.
+ *
+ * Executes a GET request using the native fetch API and returns the response body
+ * as raw bytes. Intended for endpoints that authenticate via the URL (e.g. a query
+ * token) and serve binary payloads such as vector tiles (MVT). No Authorization
+ * header is injected — authentication is expected to be carried in the URL.
+ *
+ * @param {string} url - The fully-formed endpoint URL, including any auth query parameters
+ * @returns {Promise<Uint8Array | ErrorResponse>} Promise resolving to binary data as Uint8Array, or standardized error
+ */
+export async function fetchGetImageBuffer(url: string): Promise<Uint8Array | ErrorResponse> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
+
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: {
+        'User-Agent': 'typescript-client/1.0.0',
+      },
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
+    }
+
+    const buffer = await res.arrayBuffer();
+    return new Uint8Array(buffer);
+  } catch (err) {
+    return handleFetchError(err);
+  } finally {
+    clearTimeout(timeout);
   }
 }

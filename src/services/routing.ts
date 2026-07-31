@@ -15,7 +15,7 @@ import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { getStopsAlongRouteSearch } from './search-along-route.js';
 import { getFirstSearchResult } from './search.js';
 import { isErrorResponse } from '../types/index.js';
-import type { ErrorResponse } from '../types/index.js';
+import type { ErrorResponse, RenderedFrame } from '../types/index.js';
 import { getRenderedPath } from './static-map-render.js';
 import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
 import { API_ENDPOINTS } from '../config/constants.js';
@@ -246,12 +246,12 @@ async function getRouteIntermediateStops(
  *
  * @param {RoutingAPIResponse} route - Route object from the routing API
  * @param {WaypointResponse[] | [number, number][]} waypoints - Array of waypoint objects or coordinate pairs for this route
- * @returns {RoutingResponse | ErrorResponse} Standardized route object with instructions and metadata
+ * @returns {RoutingResponse} Standardized route object with instructions and metadata
  */
 export function buildRouteInstructionsSummary(
   route: RouteResponse,
   waypoints: WaypointResponse[] | [number, number][]
-): RoutingResponse | ErrorResponse {
+): RoutingResponse {
   const routeResult: RoutingResponse = {
     distance: route.distance / 1000,
     time: route.time / 3600,
@@ -367,21 +367,33 @@ export async function getRoutingCoordinates(
  * dimensions based on the route's aspect ratio. The image size scales proportionally
  * between minimum (800x600) and maximum (1080x720) dimensions based on route geography.
  *
+ * The route is calculated once and reused for both the rendered image and the
+ * returned {@link RoutingResponse} details (turn-by-turn instructions, distance,
+ * duration, waypoints), so callers get the visual and its data from a single call.
+ *
  * @param {RoutingParameters} routingParams - Routing parameters for the route to visualize
  * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
- * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with route overlay, or error details if calculation fails
+ * @returns {Promise<RenderedFrame<RoutingResponse> | ErrorResponse>} Rendered map frame with route overlay plus route details, or error details if calculation fails
  */
 export async function getRoutingFrame(
   routingParams: RoutingParameters,
   outputFormat: string
-): Promise<Uint8Array | ErrorResponse> {
-  const waypoints = await getRoutingCoordinates(routingParams);
-
-  if (isErrorResponse(waypoints)) {
-    return waypoints;
+): Promise<RenderedFrame<RoutingResponse> | ErrorResponse> {
+  const result = await getRoutingApiResponse(routingParams);
+  if (isErrorResponse(result)) {
+    return result;
   }
 
-  const renderResult = await getRenderedPath(waypoints, outputFormat);
+  if (!result.route.points?.coordinates) {
+    return createErrorResponse('Routing coordinates are not available.', 500);
+  }
 
-  return renderResult;
+  const coordinates = result.route.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
+  const image = await getRenderedPath(coordinates, outputFormat);
+  if (isErrorResponse(image)) {
+    return image;
+  }
+
+  const info = buildRouteInstructionsSummary(result.route, result.waypoints);
+  return { image, info };
 }

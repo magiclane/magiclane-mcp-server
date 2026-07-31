@@ -41,9 +41,8 @@ describe('sanitizeRoutingType', () => {
   });
 
   it('keeps "economic" for bike WITH a spedelec profile (eBike)', () => {
-    // Schema currently only ships `_pedelec` variants, but the helper supports
-    // `_spedelec` for forward-compat — verify both suffixes are recognised.
-    expect(sanitizeRoutingType('economic', 'bike', 'road_spedelec' as any)).toBe('economic');
+    expect(sanitizeRoutingType('economic', 'bike', 'road_spedelec')).toBe('economic');
+    expect(sanitizeRoutingType('economic', 'bike', 'city_spedelec')).toBe('economic');
   });
 
   it('downgrades "economic" to "fastest" for bike without an eBike profile', () => {

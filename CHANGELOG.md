@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-07-28
+
+### Added
+
+- Interactive Map: multiple overlays on one map via the `overlayParameters` array — mix routes, isochrones, geofences, search results, and locations, each shape drawn in its own color with a color-coded "Extra info" panel
+- Interactive Map: new `geofence` and `path` display types
+- `VERBOSE` environment variable gating info/debug logging (errors always logged)
+
+### Changed
+
+- Route labels reverse-geocode coordinate-only waypoints instead of showing "Input origin coordinates" placeholders
+- HTTP server: the `magiclane-api-key` (or `Authorization: Bearer`) header must now match the configured `MAGICLANE_API_KEY`; previously any non-empty value was accepted
+- Demo HTML files no longer embed a real API token
+
+### Fixed
+
+- Interactive Map widget: escape all externally-sourced text interpolated into the map document (script payloads and legend labels)
+- Complete `_spedelec` e-bike profiles to the vehicle profile enum (previously documented but rejected by validation)
+
 ## [1.2.1] - 2026-06-03
 
 ### Added

@@ -39,14 +39,16 @@ docker build -t magiclane-mcp-server .
 
 ### Environment Variables
 
-| Variable            | Default     | Description                          |
-| ------------------- | ----------- | ------------------------------------ |
-| `MAGICLANE_API_KEY` | -           | Your Magic Lane API key (required)   |
-| `MCP_PORT`          | `3000`      | HTTP server port                     |
-| `MCP_HOST`          | `127.0.0.1` | HTTP server bind address             |
-| `ALLOWED_ORIGINS`   | `*`         | Comma-separated allowed CORS origins |
-| `RATE_LIMIT_MAX`    | `1000`      | Max requests per rate limit window   |
-| `RATE_LIMIT_WINDOW` | `900000`    | Rate limit window in ms (15 min)     |
+| Variable               | Default     | Description                                                               |
+| ---------------------- | ----------- | ------------------------------------------------------------------------- |
+| `MAGICLANE_API_KEY`    | -           | Your Magic Lane API key (required)                                        |
+| `MCP_PORT`             | `3000`      | HTTP server port                                                          |
+| `MCP_HOST`             | `127.0.0.1` | HTTP server bind address                                                  |
+| `ALLOWED_ORIGINS`      | `*`         | Comma-separated allowed CORS origins                                      |
+| `RATE_LIMIT_MAX`       | `1000`      | Max requests per rate limit window                                        |
+| `RATE_LIMIT_WINDOW`    | `900000`    | Rate limit window in ms (15 min)                                          |
+| `VERBOSE`              | `false`     | Set to `true` to print info/debug/warning logs. Errors are always logged. |
+| `HTTP_TIMEOUT_SECONDS` | `30`        | Timeout (seconds) for outgoing Magic Lane API requests. Positive integer. |
 
 ### Setup Environment
 
@@ -90,8 +92,12 @@ npm run start:http
 
 ### Option C: Using Docker
 
+The image's default command starts the stdio server, so override it with the HTTP entry
+point and pass your API key:
+
 ```bash
-docker run -p 3000:3000 magiclane-mcp-server
+docker run --rm -p 3000:3000 -e MAGICLANE_API_KEY=your_api_key \
+  magiclane-mcp-server node --enable-source-maps dist/map-server-http.esm.js
 ```
 
 ## Endpoints
@@ -106,7 +112,9 @@ docker run -p 3000:3000 magiclane-mcp-server
 
 All `/mcp` requests require:
 
-- `magiclane-api-key` header with your API key
+- `magiclane-api-key` header (or `Authorization: Bearer <key>`) carrying the key the
+  server was started with — the value must match the server's `MAGICLANE_API_KEY`
+  environment variable, not just be present
 - `Accept: application/json, text/event-stream` header
 
 ```bash
@@ -148,7 +156,7 @@ Response:
   "timestamp": "2025-01-15T10:30:45.123Z",
   "pattern": "stateless",
   "uptime": 3600.5,
-  "version": "1.0.0"
+  "version": "1.2.2"
 }
 ```
 
@@ -181,6 +189,8 @@ curl -X POST http://localhost:3000/mcp \
       "name": "magiclane-location_search",
       "arguments": {
         "text": "Eiffel Tower",
+        "target": "pois",
+        "poi_categories": ["sightseeing"],
         "reference_location": {
           "location_text": "Paris, France"
         },
@@ -207,12 +217,14 @@ curl -X POST http://localhost:3000/mcp \
         "origin": {
           "location": {
             "text": "Berlin Central Station",
+            "target": "addresses",
             "reference_location": { "location_text": "Berlin, Germany" }
           }
         },
         "destination": {
           "location": {
             "text": "Brandenburg Gate",
+            "target": "addresses",
             "reference_location": { "location_text": "Berlin, Germany" }
           }
         },
@@ -263,8 +275,11 @@ curl -X POST http://localhost:3000/mcp \
       "name": "magiclane-isochrone_calculator",
       "arguments": {
         "departure": {
-          "text": "Amsterdam Central Station",
-          "reference_location": { "location_text": "Amsterdam, Netherlands" }
+          "location": {
+            "text": "Amsterdam Central Station",
+            "target": "addresses",
+            "reference_location": { "location_text": "Amsterdam, Netherlands" }
+          }
         },
         "ranges": [600, 1200],
         "transport": "bike"
@@ -317,7 +332,7 @@ curl -X POST http://localhost:3000/mcp \
     "params": {
       "name": "magiclane-reverse_geocode",
       "arguments": {
-        "point": {
+        "coordinates": {
           "longitude": -0.1276,
           "latitude": 51.5074
         },
@@ -418,25 +433,30 @@ curl -X POST http://localhost:3000/mcp \
     "params": {
       "name": "magiclane-interactive_map",
       "arguments": {
-        "display_type": "routing",
-        "parameters": {
-          "origin": {
-            "location": {
-              "text": "Amsterdam Centraal",
-              "target": "addresses",
-              "reference_location": { "location_text": "Amsterdam, Netherlands" }
+        "zoom": 12,
+        "overlayParameters": [
+          {
+            "display_type": "routing",
+            "parameters": {
+              "origin": {
+                "location": {
+                  "text": "Amsterdam Centraal",
+                  "target": "addresses",
+                  "reference_location": { "location_text": "Amsterdam, Netherlands" }
+                }
+              },
+              "destination": {
+                "location": {
+                  "text": "Brussels Central",
+                  "target": "addresses",
+                  "reference_location": { "location_text": "Brussels, Belgium" }
+                }
+              },
+              "transport": "car",
+              "type": "fastest"
             }
-          },
-          "destination": {
-            "location": {
-              "text": "Brussels Central",
-              "target": "addresses",
-              "reference_location": { "location_text": "Brussels, Belgium" }
-            }
-          },
-          "transport": "car",
-          "type": "fastest"
-        }
+          }
+        ]
       }
     }
   }'
@@ -504,6 +524,8 @@ async function callTool(apiKey: string, toolName: string, args: object) {
 // Example: Search for a location
 const result = await callTool('your_api_key', 'magiclane-location_search', {
   text: 'Central Park',
+  target: 'pois',
+  poi_categories: ['sightseeing'],
   reference_location: { location_text: 'New York, USA' },
   limit: 5,
 });
@@ -514,12 +536,14 @@ const route = await callTool('your_api_key', 'magiclane-route_planner', {
   origin: {
     location: {
       text: 'Times Square',
+      target: 'addresses',
       reference_location: { location_text: 'New York, USA' },
     },
   },
   destination: {
     location: {
       text: 'Central Park',
+      target: 'addresses',
       reference_location: { location_text: 'New York, USA' },
     },
   },
@@ -563,6 +587,7 @@ console.log(route);
               name: 'magiclane-location_search',
               arguments: {
                 text: text,
+                target: 'addresses',
                 reference_location: { location_text: 'USA' },
                 limit: 5,
               },
@@ -584,16 +609,16 @@ console.log(route);
 
 ## Available Tools
 
-|               Tool               |                        Description                         |                          Key Parameters                           |
-| :------------------------------: | :--------------------------------------------------------: | :---------------------------------------------------------------: |
-|   `magiclane-location_search`    |         Search for locations, addresses, and POIs          |              `text`, `target`, `reference_location`               |
-|    `magiclane-route_planner`     |         Plan routes with multiple transport modes          |      `origin.location`, `destination.location`, `transport`       |
-|  `magiclane-static_map_render`   |       Generate visual map images of routes and areas       |           `render_type`, `parameters`, `output_format`            |
-|      `magiclane-round_trip`      |     Create circular routes starting/ending at one spot     |        `departure.location`, `range`, `transport`, `type`         |
-| `magiclane-isochrone_calculator` |       Calculate reachable areas by time or distance        |            `departure.location`, `ranges`, `transport`            |
-|   `magiclane-reverse_geocode`    |              Convert coordinates to addresses              |                   `point` (longitude/latitude)                    |
-|   `magiclane-geofence_manager`   |        Manage geofences for location-based services        | `operation` (create/read/update/delete/check_point), `parameters` |
-|   `magiclane-interactive_map`    | Display an interactive vector tile map in the conversation |               `display_type`, `zoom`, `parameters`                |
+|               Tool               |                        Description                         |                            Key Parameters                             |
+| :------------------------------: | :--------------------------------------------------------: | :-------------------------------------------------------------------: |
+|   `magiclane-location_search`    |         Search for locations, addresses, and POIs          |                `text`, `target`, `reference_location`                 |
+|    `magiclane-route_planner`     |         Plan routes with multiple transport modes          |        `origin.location`, `destination.location`, `transport`         |
+|  `magiclane-static_map_render`   |       Generate visual map images of routes and areas       |             `render_type`, `parameters`, `output_format`              |
+|      `magiclane-round_trip`      |     Create circular routes starting/ending at one spot     |          `departure.location`, `range`, `transport`, `type`           |
+| `magiclane-isochrone_calculator` |       Calculate reachable areas by time or distance        |              `departure.location`, `ranges`, `transport`              |
+|   `magiclane-reverse_geocode`    |              Convert coordinates to addresses              |                  `coordinates` (longitude/latitude)                   |
+|   `magiclane-geofence_manager`   |        Manage geofences for location-based services        |   `operation` (create/read/update/delete/check_point), `parameters`   |
+|   `magiclane-interactive_map`    | Display an interactive vector tile map in the conversation | `zoom`, `overlayParameters` (array of `{ display_type, parameters }`) |
 
 For detailed tool parameters, see the [main README](../README.md#available-tools).
 
@@ -636,16 +661,17 @@ kill <PID>
 
 **"Tool not found"**
 
-- Use correct tool names: `magiclane-location_search`, `magiclane-route_planner`, `magiclane-static_map_render`, `magiclane-round_trip`, `magiclane-isochrone_calculator`, `magiclane-reverse_geocode`, `magiclane-geofence_manager`
+- Use correct tool names: `magiclane-location_search`, `magiclane-route_planner`, `magiclane-static_map_render`, `magiclane-round_trip`, `magiclane-isochrone_calculator`, `magiclane-reverse_geocode`, `magiclane-geofence_manager`, `magiclane-interactive_map`
 
 **"Invalid arguments" / validation errors**
 
 - Use `transport` not `transport_mode`
 - `location_search`: use `{ "text": "...", "target": "...", "reference_location": {...} }` directly
 - `route_planner`, `round_trip`, and `isochrone_calculator`: wrap in `location` object for location searches: `{ "location": { "text": "...", "target": "...", "reference_location": {...} } }` or use `{ "coordinates": {...} }` for direct coordinates
-- `static_map_render`: provide `render_type`, `output_format`, and `parameters` object matching the render type
-- `reverse_geocode`: use `{ "point": { "longitude": ..., "latitude": ... } }`
+- `static_map_render`: provide `render_type` and a `parameters` object matching the render type; `output_format` is optional (defaults to `image/png`)
+- `reverse_geocode`: use `{ "coordinates": { "longitude": ..., "latitude": ... } }`
 - `geofence_manager`: specify `operation` and corresponding `parameters` for that operation type
+- `interactive_map`: pass `overlayParameters` as an array of `{ "display_type": "...", "parameters": {...} }` entries; each entry's `parameters` must match its `display_type`
 
 ### CORS Errors (Browser)
 

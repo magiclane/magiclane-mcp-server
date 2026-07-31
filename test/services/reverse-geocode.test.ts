@@ -10,19 +10,23 @@ import type { WaypointResponse } from '../../src/schemas/waypoints-parameters.js
 import * as requests from '../../src/utils/requests.js';
 
 // Mock the requests module
-const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
+// Records each fetchApiResponse call so tests can assert the built payload.
+let capturedCalls: { url: string; payload: any }[] = [];
 
 vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+  capturedCalls.push({ url, payload });
   if (mockApiResponse) {
     return mockApiResponse;
   }
-  return originalFetchApiResponse(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
 });
 
 describe('Reverse Geocode Service', () => {
   beforeEach(() => {
     mockApiResponse = null;
+    capturedCalls = [];
   });
 
   afterAll(() => {

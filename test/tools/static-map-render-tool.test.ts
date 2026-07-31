@@ -34,7 +34,8 @@ describe('MapRenderTool', () => {
   describe('execute', () => {
     it('should return image response on success', async () => {
       const mockImageData = new Uint8Array([137, 80, 78, 71]); // PNG header
-      vi.mocked(routing.getRoutingFrame).mockResolvedValue(mockImageData);
+      const mockInfo = { distance: 12.3, time: 0.5, instructions: [], waypoints: [] };
+      vi.mocked(routing.getRoutingFrame).mockResolvedValue({ image: mockImageData, info: mockInfo } as any);
 
       const result = await (tool as any).run({
         render_type: 'routing',
@@ -58,6 +59,10 @@ describe('MapRenderTool', () => {
       expect(result.content[0].type).toBe('image');
       expect(result.content[0]).toHaveProperty('data');
       expect(result.content[0]).toHaveProperty('mimeType', 'image/png');
+      // The route details are returned alongside the image as a JSON text block,
+      // so no separate route_planner call is needed.
+      expect(result.content[1].type).toBe('text');
+      expect(JSON.parse(result.content[1].text)).toEqual(mockInfo);
     });
 
     it('should handle error responses', async () => {
@@ -141,7 +146,7 @@ describe('MapRenderTool', () => {
 
     it('should render isochrone maps', async () => {
       const mockImageData = new Uint8Array([137, 80, 78, 71]);
-      vi.mocked(isochrone.getIsochroneFrame).mockResolvedValue(mockImageData);
+      vi.mocked(isochrone.getIsochroneFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'isochrone',
@@ -182,7 +187,7 @@ describe('MapRenderTool', () => {
 
     it('should render round trip maps', async () => {
       const mockImageData = new Uint8Array([137, 80, 78, 71]);
-      vi.mocked(roundTrip.getRoundTripFrame).mockResolvedValue(mockImageData);
+      vi.mocked(roundTrip.getRoundTripFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'round_trip',
@@ -347,7 +352,7 @@ describe('MapRenderTool', () => {
 
     it('should return PNG format by default for routing', async () => {
       const mockImageData = new Uint8Array([137, 80, 78, 71]);
-      vi.mocked(routing.getRoutingFrame).mockResolvedValue(mockImageData);
+      vi.mocked(routing.getRoutingFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'routing',
@@ -364,7 +369,7 @@ describe('MapRenderTool', () => {
 
     it('should return JPEG format when specified', async () => {
       const mockImageData = new Uint8Array([255, 216, 255, 224]); // JPEG header
-      vi.mocked(routing.getRoutingFrame).mockResolvedValue(mockImageData);
+      vi.mocked(routing.getRoutingFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'routing',
@@ -382,7 +387,7 @@ describe('MapRenderTool', () => {
 
     it('should return WebP format when specified', async () => {
       const mockImageData = new Uint8Array([82, 73, 70, 70]); // RIFF header for WebP
-      vi.mocked(isochrone.getIsochroneFrame).mockResolvedValue(mockImageData);
+      vi.mocked(isochrone.getIsochroneFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'isochrone',
@@ -400,7 +405,7 @@ describe('MapRenderTool', () => {
 
     it('should handle output_format for round trip renders', async () => {
       const mockImageData = new Uint8Array([255, 216, 255, 224]);
-      vi.mocked(roundTrip.getRoundTripFrame).mockResolvedValue(mockImageData);
+      vi.mocked(roundTrip.getRoundTripFrame).mockResolvedValue({ image: mockImageData, info: {} } as any);
 
       const result = await (tool as any).run({
         render_type: 'round_trip',

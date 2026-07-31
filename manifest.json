@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "magiclane-mcp-server",
   "display_name": "Magic Lane Maps MCP",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Geospatial MCP server providing location search, route planning, round-trip generation, isochrone reachability analysis, reverse geocoding, geofence management, and visual map rendering powered by Magic Lane's global mapping technology.",
-  "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, bike, or foot, generate circular round-trips, compute time or distance-based reachability polygons (isochrones), convert coordinates back to addresses, create and query geographic boundaries (geofences), and render all results as visual PNG map images. Built on Magic Lane's routing engine and global map data.",
+  "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, bike, or foot, generate circular round-trips, compute time or distance-based reachability polygons (isochrones), convert coordinates back to addresses, create and query geographic boundaries (geofences), render results as visual PNG map images, and display fully interactive pan-and-zoom maps inside the conversation via MCP Apps. Built on Magic Lane's routing engine and global map data.",
   "icon": "./docs/images/magiclane-icon.png",
   "screenshots": [
     "./docs/images/route.png",
@@ -22,8 +22,8 @@
     "type": "node",
     "entry_point": "dist/map-server.esm.js",
     "mcp_config": {
-      "command": "/usr/bin/env",
-      "args": ["node", "${__dirname}/dist/map-server.esm.js"],
+      "command": "node",
+      "args": ["${__dirname}/dist/map-server.esm.js"],
       "env": {
         "MAGICLANE_API_KEY": "${user_config.api_key}"
       }
@@ -56,11 +56,11 @@
     },
     {
       "name": "static_map_render",
-      "description": "Render geographic data as visual PNG (or JPEG/WebP) map images. Supports four render types: 'routing' (calculate and draw a route), 'isochrone' (draw a reachability polygon), 'round_trip' (draw a circular route), and 'static_map' (render a location-centered or area map). Returns the image encoded as base64."
+      "description": "Render geographic data as visual PNG (or JPEG/WebP) map images. Supports four render types: 'routing' (calculate and draw a route), 'isochrone' (draw a reachability polygon), 'round_trip' (draw a circular route), and 'static_map' (render a location-centered or area map). Returns the image encoded as base64; for routing/isochrone/round_trip a JSON text block with the underlying route details is included alongside the image."
     },
     {
       "name": "interactive_map",
-      "description": "Display an interactive MapLibre GL JS vector-tile map inside the conversation via MCP Apps. Supports five display types: 'location' (center on a place with optional marker), 'routing' (draw a route with color-coded origin/stop/destination markers), 'isochrone' (shade a reachability polygon), 'round_trip' (trace a circular route), and 'search_results' (drop markers for search results). The map supports pan and zoom interactions directly within the chat client."
+      "description": "Display an interactive MapLibre GL JS vector-tile map inside the conversation via MCP Apps. Supports seven display types: 'location' (center on a place with optional marker), 'routing' (draw a route with color-coded origin/stop/destination markers), 'isochrone' (shade a reachability polygon), 'round_trip' (trace a circular route), 'search_results' (drop markers for search results), 'geofence' (draw stored geofence areas), and 'path' (plot a custom line). Multiple overlays can be combined on one map, each drawn in its own color. The map supports pan and zoom interactions directly within the chat client."
     }
   ],
   "user_config": {

@@ -8,24 +8,37 @@
  *
  * All output goes to stderr to keep stdout clean for JSON-RPC protocol communication.
  * Includes timestamp formatting for all log levels: info, error, warn, and debug.
+ *
+ * Non-error logs (info, warn, debug) are gated behind the `VERBOSE` environment
+ * variable and only printed when it is enabled ("true"/"1"/"yes"/"on",
+ * case-insensitive). Errors are always printed regardless of `VERBOSE`.
  */
 
 const getTimestamp = (): string => new Date().toISOString();
 
+/**
+ * Whether verbose (non-error) logging is enabled.
+ *
+ * Read from `process.env.VERBOSE` on each call so the flag can be toggled at
+ * runtime (e.g. in tests) without needing to reimport the module. Defaults to
+ * false when unset or set to any value other than "true"/"1"/"yes"/"on".
+ */
+const isVerbose = (): boolean => /^(true|1|yes|on)$/i.test(process.env.VERBOSE ?? '');
+
 export const logger = {
   /**
-   * Logs an informational message to stderr.
+   * Logs an informational message to stderr (only when `VERBOSE` is enabled).
    *
    * Use for general operational messages, successful operations, and status updates.
    *
    * @param {string} msg - The informational message to log
    */
   info: (msg: string): void => {
-    console.error(`[${getTimestamp()}] [INFO]: ${msg}`);
+    if (isVerbose()) console.error(`[${getTimestamp()}] [INFO]: ${msg}`);
   },
 
   /**
-   * Logs an error message to stderr.
+   * Logs an error message to stderr. Always printed, regardless of `VERBOSE`.
    *
    * Use for error conditions, exceptions, and failure scenarios that require attention.
    *
@@ -36,7 +49,7 @@ export const logger = {
   },
 
   /**
-   * Logs a warning message to stderr.
+   * Logs a warning message to stderr (only when `VERBOSE` is enabled).
    *
    * Use for potentially problematic situations that don't prevent operation
    * but should be noted (e.g., deprecated features, fallback behavior).
@@ -44,11 +57,11 @@ export const logger = {
    * @param {string} msg - The warning message to log
    */
   warn: (msg: string): void => {
-    console.error(`[${getTimestamp()}] [WARN]: ${msg}`);
+    if (isVerbose()) console.error(`[${getTimestamp()}] [WARN]: ${msg}`);
   },
 
   /**
-   * Logs a debug message to stderr.
+   * Logs a debug message to stderr (only when `VERBOSE` is enabled).
    *
    * Use for detailed diagnostic information helpful during development
    * and troubleshooting.
@@ -56,6 +69,6 @@ export const logger = {
    * @param {string} msg - The debug message to log
    */
   debug: (msg: string): void => {
-    console.error(`[${getTimestamp()}] [DEBUG]: ${msg}`);
+    if (isVerbose()) console.error(`[${getTimestamp()}] [DEBUG]: ${msg}`);
   },
 };

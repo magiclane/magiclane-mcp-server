@@ -17,23 +17,15 @@ import * as staticMapRender from '../../src/services/static-map-render.js';
 import type { Coordinates, WaypointResponse } from '../../src/schemas/waypoints-parameters.js';
 
 // Mock the modules
-const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
 
-vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, _payload: any): Promise<any> => {
   if (mockApiResponse) {
     return mockApiResponse;
   }
-  return originalFetchApiResponse(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
 });
-const mockRenderResult = {
-  data: Buffer.from('base64_encoded_image_data'),
-  status: 200,
-  statusText: 'OK',
-  headers: { 'content-type': 'image/jpeg' },
-  config: {} as any,
-} as any;
-
 vi.spyOn(search, 'getLocation').mockResolvedValue({
   name: 'Berlin',
   coordinates: [13.405, 52.52] as Coordinates,
@@ -86,7 +78,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -137,7 +128,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -173,7 +163,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -197,7 +186,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -221,7 +209,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -248,7 +235,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -296,7 +282,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'mountain',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 42,
@@ -322,7 +307,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -364,7 +348,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'walk',
-        number_of_routes: 1,
         terrain: true,
         departure_time: 0,
         random_seed: 0,
@@ -401,7 +384,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -412,6 +394,29 @@ describe('Round Trip Service', () => {
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Round trip coordinates are not available.');
       expect((result as any).status_code).toBe(500);
+    });
+
+    it('should propagate API errors from getRoundTripCoordinates', async () => {
+      mockApiResponse = { error: 'Round trip service unavailable', status_code: 503 };
+
+      const parameters: RoundTripParameters = {
+        transport: 'car',
+        type: 'fastest',
+        departure: { coordinates: { longitude: 10.0, latitude: 50.0 } },
+        range: 3600,
+        locale: 'en',
+        avoid: [],
+        profile: 'city',
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+      };
+
+      const result = await getRoundTripCoordinates(parameters);
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toBe('Round trip service unavailable');
+      expect((result as any).status_code).toBe(503);
     });
   });
 
@@ -443,7 +448,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -452,7 +456,13 @@ describe('Round Trip Service', () => {
       const result = await getRoundTripFrame(parameters, 'png');
 
       expect(staticMapRender.getRenderedPath).toHaveBeenCalled();
-      expect(result).toBeInstanceOf(Uint8Array);
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        // getRoundTripFrame now returns the rendered image plus the route details.
+        expect(result.image).toBeInstanceOf(Uint8Array);
+        expect(result.info).toBeDefined();
+        expect(result.info.waypoints).toBeDefined();
+      }
     });
 
     it('should propagate coordinate errors to frame rendering', async () => {
@@ -466,7 +476,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -477,6 +486,79 @@ describe('Round Trip Service', () => {
       expect(result).toHaveProperty('error');
       expect((result as any).error).toContain('Unable to compute round trip route');
       expect((result as any).status_code).toBe(404);
+    });
+
+    it('should return an error when the round trip route has no coordinates', async () => {
+      mockApiResponse = {
+        routes: [
+          {
+            waypoints: [{ name: 'Start', coordinates: [10.0, 50.0] }],
+            // no points.coordinates
+            travel_time: 1200,
+            travel_distance: 15000,
+          },
+        ],
+      };
+
+      const parameters: RoundTripParameters = {
+        transport: 'bike',
+        type: 'fastest',
+        departure: { coordinates: { longitude: 10.0, latitude: 50.0 } },
+        range: 1800,
+        locale: 'en',
+        avoid: [],
+        profile: 'city',
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+      };
+
+      const result = await getRoundTripFrame(parameters, 'png');
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toBe('Round trip coordinates are not available.');
+      expect((result as any).status_code).toBe(500);
+    });
+
+    it('should propagate rendering errors from getRoundTripFrame', async () => {
+      mockApiResponse = {
+        routes: [
+          {
+            points: {
+              coordinates: [
+                [10.0, 50.0],
+                [10.1, 50.1],
+                [10.0, 50.0],
+              ],
+            },
+            travel_time: 1200,
+            travel_distance: 15000,
+          },
+        ],
+      };
+      vi.mocked(staticMapRender.getRenderedPath).mockResolvedValueOnce({
+        error: 'Rendering service unavailable',
+        status_code: 502,
+      } as any);
+
+      const parameters: RoundTripParameters = {
+        transport: 'bike',
+        type: 'fastest',
+        departure: { coordinates: { longitude: 10.0, latitude: 50.0 } },
+        range: 1800,
+        locale: 'en',
+        avoid: [],
+        profile: 'city',
+        terrain: false,
+        departure_time: 0,
+        random_seed: 0,
+      };
+
+      const result = await getRoundTripFrame(parameters, 'png');
+
+      expect(result).toHaveProperty('error');
+      expect((result as any).error).toBe('Rendering service unavailable');
+      expect((result as any).status_code).toBe(502);
     });
   });
 
@@ -504,7 +586,6 @@ describe('Round Trip Service', () => {
         locale: 'de',
         avoid: ['highway', 'toll'],
         profile: 'road',
-        number_of_routes: 2,
         terrain: true,
         departure_time: 1640000000,
         random_seed: 123,
@@ -520,7 +601,6 @@ describe('Round Trip Service', () => {
       expect(payload).toHaveProperty('type', 'scenic');
       expect(payload).toHaveProperty('avoid', ['highway', 'toll']);
       expect(payload).toHaveProperty('profile', 'road');
-      expect(payload).toHaveProperty('alternatives', 1); // number_of_routes - 1
       expect(payload).toHaveProperty('locale', 'de');
       expect(payload).toHaveProperty('departure_time', 1640000000);
       expect(payload).toHaveProperty('roundtrip');
@@ -552,7 +632,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -587,7 +666,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'city',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,
@@ -756,7 +834,6 @@ describe('Round Trip Service', () => {
         locale: 'en',
         avoid: [],
         profile: 'walk',
-        number_of_routes: 1,
         terrain: false,
         departure_time: 0,
         random_seed: 0,

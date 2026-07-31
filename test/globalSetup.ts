@@ -5,18 +5,23 @@
 
 import 'dotenv/config';
 
-export default function setup(): void {
+/**
+ * Returns true when a usable (non-placeholder) MagicLane API key is configured.
+ * Live integration tests use this to skip themselves when no key is available.
+ */
+export function hasLiveApiKey(): boolean {
   const apiKey = process.env.MAGICLANE_API_KEY;
+  return Boolean(apiKey) && !apiKey!.startsWith('YOUR_');
+}
 
-  if (!apiKey || apiKey === 'YOUR_MAGICLANE_API_KEY' || apiKey.startsWith('YOUR_')) {
-    console.error('\n\x1b[31m========================================\x1b[0m');
-    console.error('\x1b[31m  ERROR: MAGICLANE_API_KEY is not set\x1b[0m');
-    console.error('\x1b[31m========================================\x1b[0m\n');
-    console.error('Copy .env.example to .env and set your API key:');
-    console.error('  cp .env.example .env');
-    console.error('  # Edit .env with your actual API key\n');
-    console.error('Or run tests with:');
-    console.error('  MAGICLANE_API_KEY=your_key npm test\n');
-    process.exit(1);
+export default function setup(): void {
+  // Unit tests mock the env/config module and run fully offline, so a missing key must
+  // NOT abort the whole run. We only warn; live integration tests self-skip (see
+  // hasLiveApiKey) when no real key is present.
+  if (!hasLiveApiKey()) {
+    console.warn(
+      '\x1b[33m[tests] MAGICLANE_API_KEY not set - live API integration tests will be skipped.\x1b[0m\n' +
+        '        To run them: cp .env.example .env and set your key, or MAGICLANE_API_KEY=your_key npm test'
+    );
   }
 }

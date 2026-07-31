@@ -487,7 +487,7 @@ describe('MapServer', () => {
 
       // Restore the spy to test actual shutdown
       shutdownSpy.mockRestore();
-      const actualShutdownSpy = vi.spyOn(mapServer, 'shutdown');
+      vi.spyOn(mapServer, 'shutdown');
 
       await mapServer.shutdown();
 

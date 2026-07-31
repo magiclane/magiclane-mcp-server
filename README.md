@@ -26,7 +26,7 @@ By leveraging **Magic Lane's global map data** and **real-time geospatial intell
 
 - **Geofence Management** - Create, manage, and query geographic boundaries for asset monitoring, location-based alerts, and spatial analysis with support for polygons, circles, and rectangles.
 
-- **Interactive Map** - Display an interactive vector tile map directly inside the conversation using MapLibre GL JS and MagicLane vector tiles. Supports location views, route visualization, isochrone overlays, round trip routes, and search result markers with pan/zoom interactions.
+- **Interactive Map** - Display an interactive vector tile map directly inside the conversation using MapLibre GL JS and MagicLane vector tiles. Supports location views, route visualization, isochrone overlays, round trip routes, search result markers, geofence areas, and custom coordinate paths — with one or many overlays per map and pan/zoom interactions.
 
 The map functionalities can be visualized as high-quality map images through our new beta feature:
 
@@ -36,7 +36,7 @@ Together, these capabilities enable AI agents to act as **true geospatial copilo
 
 **Transport Options:** The server supports both **stdio** (for MCP-native clients like Claude Desktop) and **HTTP** (for web applications, serverless deployments, and custom integrations).
 
-![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/demo.mp4?raw=true)
+![Magic Lane MCP Server Demo](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/demo.gif?raw=true)
 
 ## Getting Started
 
@@ -94,7 +94,7 @@ To explore and integrate the MCP Server locally, follow these steps to install d
 
 ```bash
 # Clone or navigate to the Magic Lane MCP Server directory
-cd path/to/magiclane-mcp/mcp-server
+cd path/to/magiclane-mcp
 
 # Install dependencies
 npm install
@@ -168,9 +168,11 @@ docker run --rm --env-file .env magiclane-mcp-server
 
 **Environment Variables:**
 
-| Variable            | Required | Description                                |
-| ------------------- | -------- | ------------------------------------------ |
-| `MAGICLANE_API_KEY` | Yes      | Your Magic Lane API key for authentication |
+| Variable               | Required | Description                                                                                             |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `MAGICLANE_API_KEY`    | Yes      | Your Magic Lane API key for authentication                                                              |
+| `VERBOSE`              | No       | Set to `true` to print informational/debug/warning logs. Errors are always logged. Defaults to `false`. |
+| `HTTP_TIMEOUT_SECONDS` | No       | Timeout (in seconds) for outgoing Magic Lane API requests. Positive integer. Defaults to `30`.          |
 
 The container runs with `--enable-source-maps` for better stack traces in production.
 
@@ -319,20 +321,19 @@ The **Round Trip Planner Tool** generates circular routes that start and end at 
 
 #### Input Parameters
 
-|     Parameter      |  Type   |   Default   | Description                                                                                                                                                                                                                                                |
-| :----------------: | :-----: | :---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|    `transport`     | string  |   `"car"`   | Transport mode (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                   |
-|       `type`       | string  | `"fastest"` | Optimization objective and units for `range`. `fastest`/`shortest` work for all transport modes. `economic` is **eBike-only** — requires `transport: "bike"` AND a pedelec/spedelec `vehicle.profile`. `scenic` is **NOT** valid for `transport: "bike"`.  |
-|    `departure`     | object  |      -      | Loop start AND end point: `{ coordinates: { longitude, latitude } }` or `{ location: { text, ... } }`                                                                                                                                                      |
-|      `range`       | number  |      -      | Target loop size. Seconds when `type` is `fastest`/`economic`/`scenic`; meters when `type` is `shortest`. Must be positive.                                                                                                                                |
-|      `avoid`       |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                           |
-| `number_of_routes` | number  |     `1`     | Number of distinct loop variants (1-3 for car/truck/bike/pedestrian; 1-11 for public)                                                                                                                                                                      |
-|     `terrain`      | boolean |   `false`   | Include elevation/terrain profile in the response                                                                                                                                                                                                          |
-|  `departure_time`  | number  |     `0`     | Departure time as Unix epoch seconds; `0` uses the server-side current time                                                                                                                                                                                |
-|     `profile`      | string  |      -      | Top-level sub-profile shortcut for bike (`city`, `road`, `cross`, `mountain`, optionally suffixed `_pedelec`/`_spedelec`) or pedestrian (`walk`, `hike`). If `vehicle.profile` is also set, `vehicle.profile` wins.                                        |
-|     `vehicle`      | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details. |
-|   `random_seed`    | number  |     `0`     | Integer seed for reproducible loop generation                                                                                                                                                                                                              |
-|      `locale`      | string  |   `"en"`    | Response language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                                                    |
+|    Parameter     |  Type   |   Default   | Description                                                                                                                                                                                                                                                |
+| :--------------: | :-----: | :---------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|   `transport`    | string  |   `"car"`   | Transport mode (`car`, `lorry`, `truck`, `pedestrian`, `bike`, `public`)                                                                                                                                                                                   |
+|      `type`      | string  | `"fastest"` | Optimization objective and units for `range`. `fastest`/`shortest` work for all transport modes. `economic` is **eBike-only** — requires `transport: "bike"` AND a pedelec/spedelec `vehicle.profile`. `scenic` is **NOT** valid for `transport: "bike"`.  |
+|   `departure`    | object  |      -      | Loop start AND end point: `{ coordinates: { longitude, latitude } }` or `{ location: { text, ... } }`                                                                                                                                                      |
+|     `range`      | number  |      -      | Target loop size. Seconds when `type` is `fastest`/`economic`/`scenic`; meters when `type` is `shortest`. Must be positive.                                                                                                                                |
+|     `avoid`      |  array  |    `[]`     | Elements to avoid (`highway`, `toll`, `ferry`, `unpaved`, `turnaround`, `traffic`, `roadblocks`)                                                                                                                                                           |
+|    `terrain`     | boolean |   `false`   | Include elevation/terrain profile in the response                                                                                                                                                                                                          |
+| `departure_time` | number  |     `0`     | Departure time as Unix epoch seconds; `0` uses the server-side current time                                                                                                                                                                                |
+|    `profile`     | string  |      -      | Top-level sub-profile shortcut for bike (`city`, `road`, `cross`, `mountain`, optionally suffixed `_pedelec`/`_spedelec`) or pedestrian (`walk`, `hike`). If `vehicle.profile` is also set, `vehicle.profile` wins.                                        |
+|    `vehicle`     | object  |   `null`    | Vehicle characteristics including dimensions, weight, fuel type, EV parameters and profile preference. See [Vehicle Specification](https://developer.magiclane.com/docs/cloud-rest-api/guides/routing-navigation/common_parameters/) for complete details. |
+|  `random_seed`   | number  |     `0`     | Integer seed for reproducible loop generation                                                                                                                                                                                                              |
+|     `locale`     | string  |   `"en"`    | Response language (ISO 639-2 / ISO 639-3 language code)                                                                                                                                                                                                    |
 
 #### Example Prompts
 
@@ -455,10 +456,10 @@ The **Renderer Tool** generates static map images of calculated routes, isochron
 
 **Key Features:**
 
-- Renders routes, isochrones, and round trips as PNG (default), JPEG, or WebP images
+- Renders routes, isochrones, and round trips as PNG, JPEG, or WebP images
 - Automatically calculates the optimal viewport to frame all relevant data
 - Generates static map views centered on a location or bounded by custom coordinates
-- Delivers images directly to the MCP client as base64-encoded data
+- Delivers images directly to the MCP client as base64-encoded data; for `routing`, `isochrone`, and `round_trip` a JSON text block with the underlying route details accompanies the image, so no separate calculation call is needed
 
 #### Input Parameters
 
@@ -491,16 +492,23 @@ The **Interactive Map Tool** renders MagicLane vector tiles in a fully interacti
 **Key Features:**
 
 - Streams live vector tiles from MagicLane's global map service
-- Automatically fits the viewport to the displayed data: location, route, isochrone, round trip, or search results
+- Automatically fits the viewport to the displayed data: location, route, isochrone, round trip, search results, geofence areas, or a custom coordinate path
+- Draws one or many overlays on the same map (routes, isochrones, geofences, paths) - each shape in its own color
 - Supports pan and zoom interactions within MCP Apps-compatible clients
 
 #### Input Parameters
 
-|   Parameter    |  Type  | Default | Description                                                                                                                                                                                                                                       |
-| :------------: | :----: | :-----: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `display_type` | string |    -    | Display mode: `location`, `routing`, `isochrone`, `round_trip`, or `search_results`                                                                                                                                                               |
-|     `zoom`     | number |  `12`   | Map zoom level (0 = world view, 16 = street level). Ignored for `routing`, `isochrone`, and `round_trip` - viewport is auto-fitted to the data.                                                                                                   |
-|  `parameters`  | object |    -    | Accepts the same parameters as the corresponding calculation tool. Renders routes with full path visualization, reachability polygons as shaded areas, or circular routes with marked start/end points, depending on the selected `display_type`. |
+|      Parameter      |  Type  | Default | Description                                                                                                                                                                                                                                                                                                                                                                      |
+| :-----------------: | :----: | :-----: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|       `zoom`        | number |  `12`   | Map zoom level (0 = world view, 16 = street level). Ignored for `routing`, `isochrone`, `round_trip`, and `path` (and whenever multiple overlays are drawn) - viewport is auto-fitted to the data.                                                                                                                                                                               |
+| `overlayParameters` | array  |    -    | Overlays to draw (at least one entry). Each entry is an object `{ display_type, parameters }`. Pass a single entry for one overlay, or several to draw them all on the same map - entries may repeat a type (e.g. two `routing` entries for two routes) or mix types (e.g. a route plus an isochrone plus geofences). Every drawn shape is automatically given a distinct color. |
+
+Each `overlayParameters` entry has:
+
+|     Field      |  Type  | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| :------------: | :----: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `display_type` | string | Display mode: `location`, `routing`, `isochrone`, `round_trip`, `search_results`, `geofence`, or `path`                                                                                                                                                                                                                                                                                                                                                    |
+|  `parameters`  | object | Accepts the same parameters as the corresponding calculation tool, and must match this entry's `display_type`. Renders routes with full path visualization, reachability polygons as shaded areas, or circular routes with marked start/end points, depending on the selected `display_type`. For `display_type: path`, pass `coordinates` as an array of `[longitude, latitude]` points (at least 2) plus an optional `label` to draw the polyline as-is. |
 
 #### Example Prompts
 
@@ -522,6 +530,10 @@ The **Interactive Map Tool** renders MagicLane vector tiles in a fully interacti
 - **Search Results**
   - "Show all coffee shops near the Louvre on an interactive map."
   - "Display restaurants within 1 km of Notre-Dame on an interactive map."
+
+- **Custom Path**
+  - "Draw this GPS track on an interactive map: [[2.35, 48.85], [2.34, 48.86], [2.33, 48.87]]."
+  - "Plot a line on an interactive map, label it 'Delivery run', using [[11.8793, 46.4372], [11.8694, 46.4329], [11.8597, 46.4339], [11.8504, 46.4341], [11.8406, 46.4187], [11.8378, 46.4149], [11.8437, 46.4103]] coordinates."
 
 > Browse runnable HTML demos for each `display_type` in [Visual Examples](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/visual-examples.md#interactive-map).
 

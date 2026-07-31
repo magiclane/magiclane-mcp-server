@@ -26,13 +26,17 @@ const MOCK_HTML = [
 ].join('\n');
 
 const VALID_INPUT = {
-  display_type: 'location' as const,
   zoom: 14,
-  parameters: {
-    referenceLocation: {
-      coordinates: { latitude: 48.8566, longitude: 2.3522 },
+  overlayParameters: [
+    {
+      display_type: 'location' as const,
+      parameters: {
+        referenceLocation: {
+          coordinates: { latitude: 48.8566, longitude: 2.3522 },
+        },
+      },
     },
-  },
+  ],
 };
 
 // Mock the ext-apps server module
@@ -146,14 +150,13 @@ describe('InteractiveMapTool', () => {
       );
     });
 
-    it('should expose referenceLocation, zoom, label in the input schema', () => {
+    it('should expose zoom and overlayParameters in the input schema', () => {
       const mockServer = { server: { sendLoggingMessage: vi.fn() } } as any;
       tool.installTo(mockServer);
 
       const { inputSchema } = vi.mocked(extAppsServer.registerAppTool).mock.calls[0][2] as any;
-      expect(inputSchema).toHaveProperty('display_type');
       expect(inputSchema).toHaveProperty('zoom');
-      expect(inputSchema).toHaveProperty('parameters');
+      expect(inputSchema).toHaveProperty('overlayParameters');
     });
 
     it('should return a no-op RegisteredTool with callable remove()', () => {
@@ -254,12 +257,31 @@ describe('InteractiveMapTool', () => {
 
     it('should include the zoom level in the response', async () => {
       const result = await (tool as any).run({
-        display_type: 'location' as const,
         zoom: 8,
-        parameters: { referenceLocation: { coordinates: { latitude: 0, longitude: 0 } } },
+        overlayParameters: [
+          {
+            display_type: 'location' as const,
+            parameters: { referenceLocation: { coordinates: { latitude: 0, longitude: 0 } } },
+          },
+        ],
       });
 
       expect(result.content[0].text).toContain('zoom: 8');
+    });
+
+    it('should handle a non-array overlayParameters value without throwing', async () => {
+      // overlayParameters is a single object (not an array), exercising the
+      // `Array.isArray(...) ? ... : []` fallback in run().
+      const result = await (tool as any).run({
+        zoom: 8,
+        overlayParameters: {
+          display_type: 'location' as const,
+          parameters: { referenceLocation: { coordinates: { latitude: 0, longitude: 0 } } },
+        },
+      });
+
+      expect(result.content).toHaveLength(2);
+      expect(result.content[0].type).toBe('text');
     });
 
     it('should include the label when provided', async () => {
@@ -269,10 +291,15 @@ describe('InteractiveMapTool', () => {
       } as any);
       const result = await (tool as any).run({
         ...VALID_INPUT,
-        parameters: {
-          referenceLocation: { coordinates: { latitude: 48.8566, longitude: 2.3522 } },
-          label: 'Eiffel Tower',
-        },
+        overlayParameters: [
+          {
+            display_type: 'location' as const,
+            parameters: {
+              referenceLocation: { coordinates: { latitude: 48.8566, longitude: 2.3522 } },
+              label: 'Eiffel Tower',
+            },
+          },
+        ],
       });
 
       expect(result.content[0].text).toContain('Eiffel Tower');
@@ -319,30 +346,43 @@ describe('InteractiveMapTool', () => {
       spy.mockRestore();
     });
 
-    it('should return error when getInteractiveMapHtml fails', async () => {
-      vi.mocked(getInteractiveMapHtml).mockReturnValue({
-        error: 'Unknown display_type: undefined',
-        status_code: 400,
-      } as unknown as string);
+    it('should append route/isochrone details as a JSON text block when overlayData has details', async () => {
+      const details = { distance: 12.3, time: 0.5, instructions: [], waypoints: [] };
+      const spy = vi.spyOn(interactiveMapService, 'resolveOverlayData').mockResolvedValueOnce({
+        center: [2.3522, 48.8566] as [number, number],
+        zoom: 12,
+        markers: [],
+        displayLabel: 'Route',
+        routeInfo: 'Transport:  car',
+        details,
+      } as any);
 
       const result = await (tool as any).run(VALID_INPUT);
 
-      const parsed = JSON.parse(result.content[0].text);
-      expect(parsed.error).toBe('Unknown display_type: undefined');
+      // content: [displayLabel text, details JSON text, resource]
+      expect(result.content).toHaveLength(3);
+      expect(result.content[0].type).toBe('text');
+      expect(result.content[1].type).toBe('text');
+      expect(JSON.parse(result.content[1].text)).toEqual(details);
+      expect(result.content[2].type).toBe('resource');
+      spy.mockRestore();
     });
   });
 
   // ── Error handling ───────────────────────────────────────────────────────
 
   describe('error handling', () => {
-    it('should handle errors in the registered tool handler', async () => {
+    it('should handle errors in the registered tool handler without leaking the message', async () => {
       const { toolHandler } = installAndGetHandlers(tool);
       vi.spyOn(tool as any, 'run').mockRejectedValue(new Error('Service unavailable'));
 
       const result = await toolHandler(VALID_INPUT);
 
       expect(result.content[0].type).toBe('text');
-      expect(JSON.parse(result.content[0].text).error).toBe('Service unavailable');
+      expect(result.isError).toBe(true);
+      const parsed = JSON.parse(result.content[0].text);
+      // Internal message is logged, not returned.
+      expect(parsed.error).toBe('interactive_map failed due to an unexpected internal error');
     });
 
     it('should handle non-Error exceptions in the registered handler', async () => {
@@ -353,8 +393,9 @@ describe('InteractiveMapTool', () => {
       const result = await toolHandler(VALID_INPUT);
 
       expect(result.content[0].type).toBe('text');
+      expect(result.isError).toBe(true);
       const parsed = JSON.parse(result.content[0].text);
-      expect(parsed.error).toBe('Unknown error occurred');
+      expect(parsed.error).toBe('interactive_map failed due to an unexpected internal error');
     });
   });
 });

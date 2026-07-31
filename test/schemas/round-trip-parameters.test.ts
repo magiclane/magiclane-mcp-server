@@ -33,7 +33,6 @@ describe('RoundTripParametersSchema', () => {
     if (result.success) {
       expect(result.data.transport).toBe('car');
       expect(result.data.type).toBe('fastest');
-      expect(result.data.number_of_routes).toBe(1);
       expect(result.data.random_seed).toBe(0);
       expect(result.data.terrain).toBe(false);
     }

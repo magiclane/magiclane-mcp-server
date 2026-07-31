@@ -12,21 +12,36 @@ import * as searchAlongRoute from '../../src/services/search-along-route.js';
 import * as staticMapRender from '../../src/services/static-map-render.js';
 import * as search from '../../src/services/search.js';
 // Mock the requests module
-const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
 
-vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+// Shared base implementation for the fetchApiResponse spy. When `mockApiResponse`
+// is set, it is returned; otherwise the real request is delegated.
+const baseFetchApiResponse = async (url: string, _payload: any): Promise<any> => {
   if (mockApiResponse) {
     return mockApiResponse;
   }
-  return originalFetchApiResponse(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
+};
+
+vi.spyOn(requests, 'fetchApiResponse').mockImplementation(baseFetchApiResponse);
+
+// Applies to every test in this file. Re-establish the shared base implementation
+// before each test. Individual tests override the spy with their own
+// `mockResolvedValueOnce`/`mockImplementation` sequences, and the "Routing Service"
+// block's `afterAll(vi.restoreAllMocks)` fully restores the real function. Without
+// this reset, later tests that rely solely on `mockApiResponse` would either leak
+// a previous test's mock or hit the real network. Using `vi.spyOn` re-creates the
+// spy even after it has been restored, and `mockReset` clears any leftover
+// once-implementations before we reinstall the base behaviour.
+beforeEach(() => {
+  mockApiResponse = null;
+  const spy = vi.spyOn(requests, 'fetchApiResponse');
+  spy.mockReset();
+  spy.mockImplementation(baseFetchApiResponse);
 });
 
 describe('Routing Service', () => {
-  beforeEach(() => {
-    mockApiResponse = null;
-  });
-
   afterAll(() => {
     vi.restoreAllMocks();
   });
@@ -588,7 +603,13 @@ describe('Parameters parsing', () => {
       ],
     };
 
-    mockApiResponse = mockPublicTransportResponse;
+    // Self-contained spy providing two sequential responses. Public-transport
+    // routing with alternatives may issue more than one request, so we supply
+    // two `mockResolvedValueOnce` responses instead of relying on the shared
+    // `mockApiResponse` global.
+    vi.spyOn(requests, 'fetchApiResponse')
+      .mockResolvedValueOnce(mockPublicTransportResponse as any)
+      .mockResolvedValueOnce(mockPublicTransportResponse as any);
 
     const parameters: RoutingParameters = {
       transport: 'public',
@@ -714,11 +735,44 @@ describe('Parameters parsing', () => {
       ],
     };
 
-    let callCount = 0;
-    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async () => {
-      callCount++;
-      return callCount === 1 ? mockSearchResponse : mockRouteResponse;
+    // Dispatch by endpoint (not call order): resolving a POI origin may issue more
+    // than one search call (e.g. geocoding the reference location text first).
+    const calledUrls: string[] = [];
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string) => {
+      calledUrls.push(url);
+      return url.includes('/locate') ? mockSearchResponse : mockRouteResponse;
     });
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: {
+        location: {
+          text: 'gas station',
+          target: 'pois',
+          poi_categories: ['gas_stations'],
+          reference_location: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+          locale: 'en',
+          limit: 5,
+        },
+      },
+      destination: { coordinates: { longitude: 2.29, latitude: 48.85 } },
+      locale: 'en',
+      number_of_routes: 1,
+      details: 'full',
+      avoid: [],
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingDetails(parameters);
+
+    // Origin resolved through the POI search, then the route is computed.
+    expect(result).toBeDefined();
+    expect(result).not.toHaveProperty('error');
+    expect(calledUrls.some((u) => u.includes('/locate'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/routing'))).toBe(true);
   });
 
   it('should handle error finding stops along route', async () => {
@@ -844,7 +898,7 @@ describe('Parameters parsing', () => {
 
   it('should handle intermediate waypoint errors in routing', async () => {
     let callCount = 0;
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (_url: string, _payload: any): Promise<any> => {
       callCount++;
       // First call for initial route calculation
       if (callCount === 1) {
@@ -932,13 +986,13 @@ describe('Parameters parsing', () => {
 
   it('should handle routing API error in intermediate stops', async () => {
     let callCount = 0;
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, _payload: any): Promise<any> => {
       callCount++;
       if (callCount === 1) {
         // First call returns error
         return { error: 'Invalid route parameters', status_code: 400 };
       }
-      return mockApiResponse || originalFetchApiResponse(url, payload);
+      return mockApiResponse || { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
     });
 
     const parameters: RoutingParameters = {
@@ -980,12 +1034,12 @@ describe('Parameters parsing', () => {
 
   it('should handle empty routes in intermediate stop calculation', async () => {
     let callCount = 0;
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, _payload: any): Promise<any> => {
       callCount++;
       if (callCount === 1) {
         return { routes: [] };
       }
-      return mockApiResponse || originalFetchApiResponse(url, payload);
+      return mockApiResponse || { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
     });
 
     const parameters: RoutingParameters = {
@@ -1211,7 +1265,13 @@ describe('Parameters parsing', () => {
     const result = await getRoutingFrame(parameters, 'png');
 
     expect(result).toBeDefined();
-    expect(result).toBeInstanceOf(Uint8Array);
+    expect(result).not.toHaveProperty('error');
+    if (!('error' in result)) {
+      // getRoutingFrame now returns the rendered image plus the route details.
+      expect(result.image).toBeInstanceOf(Uint8Array);
+      expect(result.info).toBeDefined();
+      expect(result.info.waypoints).toBeDefined();
+    }
     expect(staticMapRender.getRenderedPath).toHaveBeenCalledWith(
       [
         [2.35, 48.85],
@@ -1220,6 +1280,164 @@ describe('Parameters parsing', () => {
       ],
       'png'
     );
+
+    vi.restoreAllMocks();
+  });
+
+  it('should return coordinate pairs from getRoutingCoordinates on success', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [2.35, 48.85] },
+            { name: 'End', coordinates: [2.29, 48.86] },
+          ],
+          points: {
+            coordinates: [
+              [2.35, 48.85, 0],
+              [2.29, 48.86, 0],
+            ],
+          },
+          distance: 5000,
+          time: 600,
+        },
+      ],
+    } as any);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 2.35, latitude: 48.85 } },
+      destination: { coordinates: { longitude: 2.29, latitude: 48.86 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingCoordinates(parameters);
+
+    expect(result).not.toHaveProperty('error');
+    expect(result).toEqual([
+      [2.35, 48.85],
+      [2.29, 48.86],
+    ]);
+
+    vi.restoreAllMocks();
+  });
+
+  it('should propagate API errors from getRoutingCoordinates', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      error: 'Routing service unavailable',
+      status_code: 503,
+    } as any);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingCoordinates(parameters);
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).status_code).toBe(503);
+
+    vi.restoreAllMocks();
+  });
+
+  it('should return an error from getRoutingFrame when the route has no coordinates', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          // no points.coordinates
+          distance: 1000,
+          time: 120,
+        },
+      ],
+    } as any);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Routing coordinates are not available.');
+    expect((result as any).status_code).toBe(500);
+
+    vi.restoreAllMocks();
+  });
+
+  it('should propagate rendering errors from getRoutingFrame', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      routes: [
+        {
+          waypoints: [
+            { name: 'Start', coordinates: [0, 0] },
+            { name: 'End', coordinates: [1, 1] },
+          ],
+          points: {
+            coordinates: [
+              [0, 0],
+              [1, 1],
+            ],
+          },
+          distance: 1000,
+          time: 120,
+        },
+      ],
+    } as any);
+    vi.spyOn(staticMapRender, 'getRenderedPath').mockResolvedValue({
+      error: 'Rendering service unavailable',
+      status_code: 502,
+    } as any);
+
+    const parameters: RoutingParameters = {
+      transport: 'car',
+      type: 'fastest',
+      origin: { coordinates: { longitude: 0, latitude: 0 } },
+      destination: { coordinates: { longitude: 1, latitude: 1 } },
+      details: 'full',
+      locale: 'en',
+      avoid: [],
+      number_of_routes: 1,
+      fitness_factor: 0.5,
+      emergency: false,
+      intermediate_waypoints: [],
+    };
+
+    const result = await getRoutingFrame(parameters, 'png');
+
+    expect(result).toHaveProperty('error');
+    expect((result as any).error).toBe('Rendering service unavailable');
+    expect((result as any).status_code).toBe(502);
 
     vi.restoreAllMocks();
   });

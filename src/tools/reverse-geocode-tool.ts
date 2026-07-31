@@ -9,6 +9,7 @@ import { BaseTool } from './base-tool.js';
 import type { ReverseGeocodeParameters } from '../schemas/reverse-geocode-parameters.js';
 import { ReverseGeocodeParametersSchema } from '../schemas/reverse-geocode-parameters.js';
 import { getReverseGeocodeContent } from '../services/reverse-geocode.js';
+import { isErrorResponse } from '../types/index.js';
 
 /**
  * Reverse geocode tool - converts coordinates to addresses
@@ -39,6 +40,7 @@ export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParameters
     const input = rawInput as ReverseGeocodeParameters;
     this.log('info', `Executing ${this.name}`);
     const reverseResponse = await getReverseGeocodeContent(input);
+    if (isErrorResponse(reverseResponse)) return this.errorResponse(reverseResponse);
     return this.textResponse(reverseResponse);
   }
 }

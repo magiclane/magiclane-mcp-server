@@ -263,16 +263,13 @@ export async function deleteGeofence(
 export async function checkPointsInGeofences(
   parameters: CheckPointsInGeofencesParameters
 ): Promise<CheckPointResponse[] | ErrorResponse> {
-  const resolvedLocations: Coordinates[] = [];
-  for (const location of parameters.points) {
-    const coordinates: Coordinates | ErrorResponse = await getCoordinateLocation(location);
-
-    if (isErrorResponse(coordinates)) {
-      return wrapError('Unable to resolve location for geofence point check', coordinates);
-    }
-
-    resolvedLocations.push(coordinates);
+  // Resolve all points concurrently (independent geocode calls) and bail on the first error.
+  const resolved = await Promise.all(parameters.points.map((location) => getCoordinateLocation(location)));
+  const failed = resolved.find(isErrorResponse);
+  if (failed) {
+    return wrapError('Unable to resolve location for geofence point check', failed as ErrorResponse);
   }
+  const resolvedLocations = resolved as Coordinates[];
 
   const payload = {
     p_geofence_ids: parameters.geofence_ids,

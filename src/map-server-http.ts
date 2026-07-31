@@ -7,7 +7,7 @@ import type { Request, Response, NextFunction } from 'express';
 import express from 'express';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { StatusCodes } from 'http-status-codes';
 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -25,6 +25,8 @@ import { RoundTripTool } from './tools/round-trip-tool.js';
 import { RoutePlannerTool } from './tools/route-planner-tool.js';
 import { GeofenceTool } from './tools/geofence-tool.js';
 import { InteractiveMapTool } from './tools/interactive-map-tool.js';
+import type { BaseTool } from './tools/base-tool.js';
+import type { ZodTypeAny } from 'zod';
 
 // Constants
 const CONSTANTS = {
@@ -98,18 +100,27 @@ interface ServerConfig {
 export class MapHTTPServer {
   private app = express();
   private httpServer: ReturnType<typeof this.app.listen> | null = null;
-  private tools = [
-    new MapRenderTool(),
-    new RoutePlannerTool(),
-    new RoundTripTool(),
-    new IsochroneTool(),
-    new LocationSearchTool(),
-    new ReverseGeocodeTool(),
-    new GeofenceTool(),
-    new InteractiveMapTool(),
-  ];
 
   private config: ServerConfig;
+
+  /**
+   * Builds a fresh set of tool instances. Tools may hold per-call state (e.g. the
+   * interactive-map tool stores its generated UI resource on the instance), so each
+   * per-request MCP server must get its own instances to stay correct under
+   * concurrent requests in stateless HTTP mode.
+   */
+  private createTools(): BaseTool<ZodTypeAny>[] {
+    return [
+      new MapRenderTool(),
+      new RoutePlannerTool(),
+      new RoundTripTool(),
+      new IsochroneTool(),
+      new LocationSearchTool(),
+      new ReverseGeocodeTool(),
+      new GeofenceTool(),
+      new InteractiveMapTool(),
+    ];
+  }
 
   constructor(port: number = 3000, host: string = '127.0.0.1') {
     // Parse configuration from environment
@@ -147,7 +158,7 @@ export class MapHTTPServer {
       }
     );
 
-    for (const tool of this.tools) {
+    for (const tool of this.createTools()) {
       tool.installTo(server);
     }
 
@@ -177,13 +188,45 @@ export class MapHTTPServer {
   }
 
   /**
-   * Extracts the API key from the `magiclane-api-key` request header.
-   * Returns null when the header is missing or contains multiple values.
+   * Extracts the API key from the request.
+   *
+   * Accepts the key in either of two headers, in priority order:
+   *   1. `magiclane-api-key: <key>` - the canonical header.
+   *   2. `Authorization: Bearer <key>` (or a raw `Authorization: <key>`) -
+   *      the standard scheme many MCP clients (e.g. the MCP Inspector UI) send
+   *      by default, so the key works there without custom-header configuration.
+   *
+   * Returns null when no usable key is present.
    */
   private extractApiKey(req: Request): string | null {
-    const headerValue = req.header(REQUIRED_HEADER);
-    if (Array.isArray(headerValue) || !headerValue) return null;
-    return headerValue.trim();
+    const primary = req.header(REQUIRED_HEADER);
+    if (!Array.isArray(primary) && primary && primary.trim()) {
+      return primary.trim();
+    }
+
+    const authHeader = req.header('authorization');
+    if (!Array.isArray(authHeader) && authHeader && authHeader.trim()) {
+      const value = authHeader.trim();
+      // Strip an optional "Bearer " scheme prefix (case-insensitive).
+      const bearerMatch = /^Bearer\s+(.+)$/i.exec(value);
+      return bearerMatch ? bearerMatch[1].trim() : value;
+    }
+
+    return null;
+  }
+
+  /**
+   * Constant-time comparison of the presented API key against the configured
+   * `MAGICLANE_API_KEY`. Length is compared first (unavoidably non-constant, but
+   * it reveals nothing useful) and the byte comparison uses `timingSafeEqual`.
+   */
+  private isAuthorizedKey(presented: string): boolean {
+    const expected = config.MAGICLANE_API_KEY;
+    if (!expected) return false;
+    const presentedBuf = Buffer.from(presented, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (presentedBuf.length !== expectedBuf.length) return false;
+    return timingSafeEqual(presentedBuf, expectedBuf);
   }
 
   /**
@@ -228,6 +271,19 @@ export class MapHTTPServer {
 
       if (metrics.requestDuration.length > CONSTANTS.METRICS.MAX_SAMPLES) {
         metrics.requestDuration.shift();
+      }
+
+      // Record per-tool execution time for tools/call requests so /metrics can
+      // report per-tool latency (supports single and batched JSON-RPC bodies).
+      try {
+        const bodies = Array.isArray(req.body) ? req.body : [req.body];
+        for (const body of bodies) {
+          if (body && body.method === 'tools/call' && typeof body.params?.name === 'string') {
+            recordToolExecution(body.params.name, duration);
+          }
+        }
+      } catch {
+        /* metrics are best-effort; never fail a request over them */
       }
 
       try {
@@ -280,7 +336,7 @@ export class MapHTTPServer {
     this.app.options('*', (_req: Request, res: Response) => {
       res.header('Access-Control-Allow-Origin', this.config.corsOrigin);
       res.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
-      res.header('Access-Control-Allow-Headers', `Content-Type, ${REQUIRED_HEADER}`);
+      res.header('Access-Control-Allow-Headers', `Content-Type, Authorization, ${REQUIRED_HEADER}`);
       res.header('Access-Control-Max-Age', String(CONSTANTS.HTTP.PREFLIGHT_CACHE));
       res.sendStatus(StatusCodes.NO_CONTENT);
     });
@@ -326,7 +382,7 @@ export class MapHTTPServer {
       cors({
         origin: this.config.corsOrigin,
         methods: ['POST', 'OPTIONS'],
-        allowedHeaders: ['Content-Type', REQUIRED_HEADER],
+        allowedHeaders: ['Content-Type', 'Authorization', REQUIRED_HEADER],
         maxAge: CONSTANTS.HTTP.PREFLIGHT_CACHE,
       })
     );
@@ -389,13 +445,16 @@ export class MapHTTPServer {
 
       const apiKey = this.extractApiKey(req);
 
-      if (!apiKey) {
-        logger.warn(`[${(req as MlRequest).mcpRequestId}] Unauthorized: missing API key`);
+      // The presented key must MATCH the configured key - a presence check alone would
+      // let any caller bill the operator's MagicLane quota. timingSafeEqual avoids
+      // leaking the key length/content through response-time differences.
+      if (!apiKey || !this.isAuthorizedKey(apiKey)) {
+        logger.warn(`[${(req as MlRequest).mcpRequestId}] Unauthorized: ${apiKey ? 'invalid' : 'missing'} API key`);
         res.status(StatusCodes.UNAUTHORIZED).json({
           jsonrpc: '2.0',
           error: {
             code: ErrorCode.InvalidRequest,
-            message: `Unauthorized: Missing ${REQUIRED_HEADER} header`,
+            message: `Unauthorized: provide a valid API key via the '${REQUIRED_HEADER}' header or 'Authorization: Bearer <key>'`,
           },
           id: req.body?.id ?? null,
         });
@@ -514,7 +573,7 @@ ${toolMetricsText}`);
    * Logs all registered tool names and the listen address on startup.
    */
   async start(): Promise<void> {
-    for (const tool of this.tools) {
+    for (const tool of this.createTools()) {
       logger.info(`Tool available: ${tool.name}`);
     }
 
@@ -539,8 +598,11 @@ ${toolMetricsText}`);
    * Stops accepting new connections and waits for in-flight requests to finish,
    * up to {@link CONSTANTS.SHUTDOWN_TIMEOUT_MS}. Calls `process.exit(1)` on timeout
    * or error.
+   *
+   * @param {number} exitCode - Process exit code on successful shutdown. Pass a
+   *   non-zero code when shutting down after a crash so supervisors restart us.
    */
-  async shutdown(): Promise<void> {
+  async shutdown(exitCode = 0): Promise<void> {
     logger.info('Graceful shutdown initiated');
 
     const timeout = setTimeout(() => {
@@ -560,7 +622,7 @@ ${toolMetricsText}`);
 
       clearTimeout(timeout);
       logger.info(`HTTP server closed successfully (uptime: ${process.uptime().toFixed(1)}s)`);
-      process.exit(0);
+      process.exit(exitCode);
     } catch (error) {
       clearTimeout(timeout);
       logger.error(`Error during shutdown: ${error}`);
@@ -618,14 +680,15 @@ export async function main(): Promise<void> {
     await httpServer.shutdown();
   });
 
+  // Crash paths exit non-zero so supervisors (systemd, Docker, MCP hosts) restart us.
   process.on('uncaughtException', (error) => {
     logger.error(`Uncaught exception: ${error}`);
-    httpServer.shutdown();
+    void httpServer.shutdown(1);
   });
 
   process.on('unhandledRejection', (reason, promise) => {
     logger.error(`Unhandled rejection at ${promise}, reason: ${reason}`);
-    httpServer.shutdown();
+    void httpServer.shutdown(1);
   });
 
   await httpServer.start();

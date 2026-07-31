@@ -17,25 +17,26 @@ import type { Coordinates, WaypointLocationParameters } from '../../src/schemas/
 import type { ErrorResponse } from '../../src/types/index.js';
 
 // Mock the requests module
-const originalFetchApiResponse = requests.fetchApiResponse;
 let mockApiResponse: any = null;
 
-vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, _payload: any): Promise<any> => {
   if (mockApiResponse) {
     return mockApiResponse;
   }
-  return originalFetchApiResponse(url, payload);
+  // Hermetic guard: never fall through to the live API from tests.
+  return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
 });
 
 describe('Search Service', () => {
   beforeEach(() => {
     mockApiResponse = null;
     // Restore the original mock implementation
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, _payload: any): Promise<any> => {
       if (mockApiResponse) {
         return mockApiResponse;
       }
-      return originalFetchApiResponse(url, payload);
+      // Hermetic guard: never fall through to the live API from tests.
+      return { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
     });
   });
 
@@ -355,13 +356,13 @@ describe('Search Service', () => {
 
   it('should handle POI search with missing coordinates', async () => {
     let callCount = 0;
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, _payload: any): Promise<any> => {
       callCount++;
       if (callCount === 1) {
         // First call for reference location returns no coordinates
         return { results: [] };
       }
-      return mockApiResponse || originalFetchApiResponse(url, payload);
+      return mockApiResponse || { error: `Unmocked fetchApiResponse call in test: ${url}`, status_code: 599 };
     });
 
     const searchParams: SearchParameters = {
@@ -384,7 +385,7 @@ describe('Search Service', () => {
 
   it('should cache reference location coordinates in getFirstSearchResult', async () => {
     let callCount = 0;
-    vi.mocked(requests.fetchApiResponse).mockImplementation(async (url: string, payload: any): Promise<any> => {
+    vi.mocked(requests.fetchApiResponse).mockImplementation(async (_url: string, _payload: any): Promise<any> => {
       callCount++;
       if (callCount === 1) {
         // First call for reference location

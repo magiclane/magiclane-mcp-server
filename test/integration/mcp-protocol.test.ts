@@ -9,7 +9,7 @@ import { describe, it, expect } from 'vitest';
 class MockMCPServer {
   private tools: Array<{ name: string; description: string; inputSchema: unknown }> = [];
 
-  registerTool(name: string, description: string, inputSchema: unknown, handler: (...args: unknown[]) => unknown) {
+  registerTool(name: string, description: string, inputSchema: unknown, _handler: (...args: unknown[]) => unknown) {
     this.tools.push({ name, description, inputSchema });
   }
 
@@ -17,7 +17,7 @@ class MockMCPServer {
     return this.tools;
   }
 
-  async callTool(name: string, args: any) {
+  async callTool(name: string, _args: any) {
     switch (name) {
       case 'search_location':
         return {

@@ -5,33 +5,92 @@
 
 import { config } from '../config/env.js';
 import type { Coordinates } from '../schemas/waypoints-parameters.js';
+import type { RoutingResponse } from '../schemas/routing-parameters.js';
+import type { IsochroneResponse } from '../schemas/isochrone-parameters.js';
 
 /** Pre-resolved marker data for rendering on the map */
 export interface MapMarker {
   coordinates: Coordinates;
   label?: string;
+  /** Optional secondary details line (category, address, distance, contact) shown under the label. */
+  secondary?: string;
   color?: string;
+}
+
+/** A single route line overlay (one of potentially many on a multi-overlay map) */
+export interface RouteOverlay {
+  /** Route line coordinates as [lon, lat] pairs */
+  coordinates: number[][];
+  /** Line color (hex). Defaults to the route blue when omitted. */
+  color?: string;
+  /** Legend label identifying this route */
+  label?: string;
+  /** Optional summary info shown in the info panel */
+  info?: string;
+}
+
+/** A single isochrone polygon overlay (one of potentially many on a multi-overlay map) */
+export interface IsochroneOverlay {
+  /** Polygon ring coordinates as [lon, lat] pairs */
+  coordinates: number[][];
+  /** Fill/border color (hex). Defaults to the isochrone purple when omitted. */
+  color?: string;
+  /** Legend label identifying this isochrone */
+  label?: string;
+  /** Optional summary info shown in the info panel */
+  info?: string;
+}
+
+/** A single geofence polygon overlay (one of potentially many on a multi-overlay map) */
+export interface GeofenceOverlay {
+  /** Polygon ring coordinates as [lon, lat] pairs (circles/rectangles are polygonized) */
+  coordinates: number[][];
+  /** Fill/border color (hex). Defaults to the geofence amber when omitted. */
+  color?: string;
+  /** Legend label identifying this geofence */
+  label?: string;
+  /** Optional summary info shown in the info panel */
+  info?: string;
 }
 
 /**
  * Pre-resolved overlay data passed to the HTML template.
  * All API calls and coordinate resolution happen before this function is called.
+ *
+ * A single overlay populates the legacy `routeCoordinates` / `isochroneCoordinates`
+ * / `routeInfo` fields. Multiple overlays (a `parameters` array with more than one
+ * entry) populate the `routes` / `isochrones` arrays so several are drawn together.
+ * The renderer normalizes the legacy fields into the arrays at runtime, so both
+ * shapes flow through the same drawing code.
  */
 export interface InteractiveMapOverlayData {
   /** Map center [longitude, latitude] */
   center: Coordinates | number[];
   /** Map zoom level */
   zoom: number;
-  /** Optional route line coordinates */
+  /** Optional route line coordinates (legacy single-route field) */
   routeCoordinates?: number[][];
-  /** Optional isochrone polygon coordinates */
+  /** Optional isochrone polygon coordinates (legacy single-isochrone field) */
   isochroneCoordinates?: number[][];
+  /** Optional multiple route overlays (multi-overlay maps) */
+  routes?: RouteOverlay[];
+  /** Optional multiple isochrone overlays (multi-overlay maps) */
+  isochrones?: IsochroneOverlay[];
+  /** Optional geofence polygon overlays */
+  geofences?: GeofenceOverlay[];
   /** Optional markers to render */
   markers?: MapMarker[];
   /** Optional display label for the text response */
   displayLabel?: string;
   /** Optional summary info for routing/isochrone/round-trip, shown in the map 'i' button */
   routeInfo?: string;
+  /**
+   * Optional structured route/round-trip/isochrone details behind the map.
+   * Returned as a JSON text block alongside the interactive map so the model
+   * does not need to separately call the route/round-trip/isochrone tools to
+   * obtain the numeric data. Not used by the HTML template itself.
+   */
+  details?: RoutingResponse | IsochroneResponse;
 }
 
 /**
@@ -39,7 +98,9 @@ export interface InteractiveMapOverlayData {
  *
  * Renders a MapLibre GL JS map inside a sandboxed iframe using MagicLane
  * vector tiles (MVT format, authenticated via query parameter).
- * Supports overlays: route lines, isochrone polygons, and POI/stop markers.
+ * Supports multiple simultaneous overlays: route lines, isochrone polygons,
+ * geofence polygons, and POI/stop markers - each shape drawn in its own color,
+ * with a color-coded "Extra info" panel summarizing them.
  *
  * Communication with the MCP host uses the MCP Apps postMessage protocol
  * (JSON-RPC 2.0 over window.postMessage) without external SDK dependencies.
@@ -47,9 +108,26 @@ export interface InteractiveMapOverlayData {
  * @param data Pre-resolved overlay data (coordinates, markers, etc.)
  * @returns Complete HTML string for the interactive map app
  */
+/**
+ * Serializes a value for safe interpolation inside an inline <script> element.
+ *
+ * Plain JSON.stringify does not escape '<' or '>', so a string containing the literal
+ * "</script>" would terminate the script element early and let externally-sourced text
+ * (place names, geofence names, model-supplied labels) inject markup into the widget
+ * document - which also carries the API key in its tile URL. Escaping '<'/'>' as unicode
+ * sequences keeps the output valid JSON while making script breakout impossible; U+2028/9
+ * are escaped because they are line terminators in JS but not in JSON.
+ */
+const toScriptJson = (value: unknown): string =>
+  JSON.stringify(value ?? null)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+
 export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
   const routeGeoJson = data.routeCoordinates
-    ? JSON.stringify({
+    ? toScriptJson({
         type: 'Feature',
         geometry: {
           type: 'LineString',
@@ -59,7 +137,7 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
     : 'null';
 
   const isochroneGeoJson = data.isochroneCoordinates
-    ? JSON.stringify({
+    ? toScriptJson({
         type: 'Feature',
         geometry: {
           type: 'Polygon',
@@ -68,7 +146,13 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
       })
     : 'null';
 
-  const markersJson = data.markers ? JSON.stringify(data.markers) : '[]';
+  const markersJson = data.markers ? toScriptJson(data.markers) : '[]';
+
+  // Multi-overlay arrays. A single overlay leaves these empty and relies on the
+  // legacy routeData / isochroneData being normalized into them client-side.
+  const routesJson = data.routes ? toScriptJson(data.routes) : '[]';
+  const isochronesJson = data.isochrones ? toScriptJson(data.isochrones) : '[]';
+  const geofencesJson = data.geofences ? toScriptJson(data.geofences) : '[]';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -287,6 +371,7 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
       white-space: pre-wrap;
       max-width: 320px;
       min-width: 220px;
+      max-height: 60vh;
       overflow: hidden;
       animation: slideDown 160ms cubic-bezier(0.4,0,0.2,1) forwards;
     }
@@ -307,7 +392,21 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
     }
     #info-panel-body {
       padding: 13px 16px 15px;
+      overflow-y: auto;
+      max-height: calc(60vh - 42px);
     }
+    .info-section { padding: 8px 0; border-bottom: 1px solid var(--panel-border); }
+    .info-section:first-child { padding-top: 0; }
+    .info-section:last-child { border-bottom: none; padding-bottom: 0; }
+    .info-section-title {
+      font-weight: 600;
+      margin-bottom: 4px;
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .info-bullet { font-size: 13px; line-height: 1; }
+    .info-section-body { white-space: pre-wrap; color: var(--panel-text); font-variant-numeric: tabular-nums; }
 
     /* ── Results panel ─────────────────────────────────────────────── */
     #results-panel {
@@ -374,11 +473,22 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
       flex-shrink: 0;
       box-shadow: 0 0 0 2px rgba(255,255,255,0.1);
     }
+    .result-item-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
     .result-item-label {
       font-size: 12.5px;
       font-weight: 500;
-      flex: 1;
-      line-height: 1.4;
+      line-height: 1.35;
+    }
+    .result-item-sub {
+      font-size: 11px;
+      color: var(--panel-muted);
+      line-height: 1.35;
     }
     .result-item-index {
       font-size: 10px;
@@ -591,7 +701,7 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
 
 <!-- Top-right: action buttons -->
 <div id="toolbar-top-right">
-  <button id="info-btn" class="ctl-btn" data-tip="Route info" onclick="toggleInfo()" aria-label="Route information">
+  <button id="info-btn" class="ctl-btn" data-tip="Extra info" onclick="toggleInfo()" aria-label="Extra information">
     <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
   </button>
   <button id="results-btn" class="ctl-btn" data-tip="Search results" onclick="toggleResults()" aria-label="Search results">
@@ -607,7 +717,7 @@ export function getInteractiveMapHtml(data: InteractiveMapOverlayData): string {
 </div>
 
 <div id="info-panel">
-  <div id="info-panel-header">Route Info</div>
+  <div id="info-panel-header">Extra info</div>
   <div id="info-panel-body"></div>
 </div>
 
@@ -657,9 +767,15 @@ function buildResultsList() {
     item.className = 'result-item' + (idx === selectedMarkerIndex ? ' is-selected' : '');
     var color = mk.color || '#e53935';
     var label = mk.label || 'Location ' + (idx + 1);
+    var subHtml = mk.secondary
+      ? '<span class="result-item-sub" title="' + escapeHtml(mk.secondary) + '">' + escapeHtml(mk.secondary) + '</span>'
+      : '';
     item.innerHTML = '<span class="result-item-index">' + (idx + 1) + '</span>' +
       '<span class="result-item-dot" style="background:' + color + '"></span>' +
-      '<span class="result-item-label" title="' + label.replace(/"/g, '&quot;') + '">' + label + '</span>';
+      '<span class="result-item-text">' +
+        '<span class="result-item-label" title="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span>' +
+        subHtml +
+      '</span>';
     item.addEventListener('click', function() { selectResult(idx); });
     list.appendChild(item);
   });
@@ -704,6 +820,54 @@ function removeHighlightRing() {
   highlightRing = null;
 }
 
+function escapeHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Builds a marker popup entry: the point's name plus, when present, a secondary details
+// line (category, address, distance, contact). Inline styles keep it readable on the
+// popup's dark background regardless of theme.
+function markerPopupEntry(mk) {
+  if (!mk) return '';
+  var title = '<span style="display:block;font-weight:600;">' + escapeHtml(mk.label || '') + '</span>';
+  var sub = mk.secondary
+    ? '<span style="display:block;margin-top:2px;font-size:12px;opacity:0.75;">' + escapeHtml(mk.secondary) + '</span>'
+    : '';
+  return title + sub;
+}
+
+// Builds the "Extra info" sections from the overlay arrays. Each section carries
+// the associated shape's color (used to tint the ▸ bullet) and a generic header
+// (routes/isochrones use their label; geofences use "Geofence" so the name isn't
+// duplicated with the "Name:" field inside the body).
+function collectInfoSections() {
+  var sections = [];
+  routesData.forEach(function(r) { if (r.info) sections.push({ color: r.color || DEFAULT_ROUTE_COLOR, header: r.label || 'Route', body: r.info }); });
+  isochronesData.forEach(function(i) { if (i.info) sections.push({ color: i.color || DEFAULT_ISOCHRONE_COLOR, header: i.label || 'Reachable area', body: i.info }); });
+  geofencesData.forEach(function(g) { if (g.info) sections.push({ color: g.color || DEFAULT_GEOFENCE_COLOR, header: 'Geofence', body: g.info }); });
+  return sections;
+}
+
+function renderInfoPanel(body) {
+  var sections = collectInfoSections();
+  if (sections.length === 0) {
+    body.textContent = routeInfoData || '';
+    return;
+  }
+  body.innerHTML = sections.map(function(s) {
+    return '<div class="info-section">' +
+      '<div class="info-section-title"><span class="info-bullet" style="color:' + escapeHtml(s.color) + '">▸</span>' +
+      '<span>' + escapeHtml(s.header) + '</span></div>' +
+      '<div class="info-section-body">' + escapeHtml(s.body) + '</div>' +
+    '</div>';
+  }).join('');
+}
+
 function toggleInfo() {
   var panel = document.getElementById('info-panel');
   var body = document.getElementById('info-panel-body');
@@ -712,7 +876,7 @@ function toggleInfo() {
   var isVisible = panel.style.display === 'block';
   panel.style.display = isVisible ? 'none' : 'block';
   if (btn) btn.classList.toggle('is-active', !isVisible);
-  if (!isVisible && routeInfoData) body.textContent = routeInfoData;
+  if (!isVisible) renderInfoPanel(body);
   // Close results panel if opening info
   if (!isVisible) {
     var rPanel = document.getElementById('results-panel');
@@ -757,20 +921,26 @@ function applyToolInput(params) {
 function doApply(params) {
   if (!params || !params.arguments) return;
   const args = params.arguments;
-  if (args.parameters && args.parameters.referenceLocation) {
-    const coords = args.parameters.referenceLocation.coordinates;
-    if (coords && coords.latitude != null && coords.longitude != null) {
-      const zoom = args.zoom != null ? args.zoom : 12;
-      map.flyTo({ center: [coords.longitude, coords.latitude], zoom: zoom, duration: 1200, essential: true });
-      activeMarkers.forEach(function(m) { m.remove(); });
-      activeMarkers.length = 0;
-      if (args.parameters.label) {
-        var m = new maplibregl.Marker({ color: '#e53935' })
-          .setLngLat([coords.longitude, coords.latitude])
-          .setPopup(new maplibregl.Popup().setText(args.parameters.label))
-          .addTo(map);
-        activeMarkers.push(m);
-      }
+  // New input shape: { zoom, overlayParameters: [{ display_type, parameters }, ...] }.
+  // For a live fly-to we handle the first entry that carries a referenceLocation.
+  var overlays = Array.isArray(args.overlayParameters) ? args.overlayParameters : [];
+  var entry = null;
+  for (var i = 0; i < overlays.length; i++) {
+    if (overlays[i] && overlays[i].parameters && overlays[i].parameters.referenceLocation) { entry = overlays[i]; break; }
+  }
+  if (!entry) return;
+  const coords = entry.parameters.referenceLocation.coordinates;
+  if (coords && coords.latitude != null && coords.longitude != null) {
+    const zoom = args.zoom != null ? args.zoom : 12;
+    map.flyTo({ center: [coords.longitude, coords.latitude], zoom: zoom, duration: 1200, essential: true });
+    activeMarkers.forEach(function(m) { m.remove(); });
+    activeMarkers.length = 0;
+    if (entry.parameters.label) {
+      var m = new maplibregl.Marker({ color: '#e53935' })
+        .setLngLat([coords.longitude, coords.latitude])
+        .setPopup(new maplibregl.Popup().setText(entry.parameters.label))
+        .addTo(map);
+      activeMarkers.push(m);
     }
   }
 }
@@ -779,8 +949,35 @@ function doApply(params) {
 var routeData = ${routeGeoJson};
 var isochroneData = ${isochroneGeoJson};
 var markersData = ${markersJson};
-var routeInfoData = ${JSON.stringify(data.routeInfo ?? null)};
-if (routeInfoData) { var b = document.getElementById('info-btn'); if (b) b.style.display = 'flex'; }
+var routeInfoData = ${toScriptJson(data.routeInfo ?? null)};
+var overlayDisplayLabel = ${toScriptJson(data.displayLabel ?? null)};
+
+// Multi-overlay arrays. Each entry: { coordinates, color, label, info }.
+var routesData = ${routesJson};
+var isochronesData = ${isochronesJson};
+var geofencesData = ${geofencesJson};
+
+// Default overlay colors (kept identical to the original single-overlay look).
+var DEFAULT_ROUTE_COLOR = '#3d9bff';
+var DEFAULT_ISOCHRONE_COLOR = '#a855f7';
+var DEFAULT_GEOFENCE_COLOR = '#f59e0b';
+
+// Normalize the legacy single-overlay fields into the array form so the renderer
+// has a single code path for both single and multi-overlay maps.
+if (routeData && routesData.length === 0) {
+  routesData = [{ coordinates: routeData.geometry.coordinates, color: DEFAULT_ROUTE_COLOR, label: overlayDisplayLabel || 'Route', info: routeInfoData }];
+}
+if (isochroneData && isochronesData.length === 0) {
+  isochronesData = [{ coordinates: isochroneData.geometry.coordinates[0], color: DEFAULT_ISOCHRONE_COLOR, label: overlayDisplayLabel || 'Reachable area', info: routeInfoData }];
+}
+
+// Surface the "Extra info" button whenever any overlay has info to show. The panel
+// itself is built from the overlay arrays (see renderInfoPanel) so each section can
+// be tinted with its shape's color.
+if (collectInfoSections().length > 0 || routeInfoData) {
+  var b = document.getElementById('info-btn');
+  if (b) b.style.display = 'flex';
+}
 
 // ── Map tile source ────────────────────────────────────────────────────────────
 const tilesURL = 'https://api.magiclane.net/api/v1/tiles/{z}/{x}/{y}.mvt?authToken=${config.MAGICLANE_API_KEY}';
@@ -2013,15 +2210,39 @@ function buildStyle(p) {
   };
 }
 
-const map = new maplibregl.Map({
-  container: 'map',
-  style: buildStyle(PALETTES[currentTheme]),
-  center: [${data.center[0]}, ${data.center[1]}],
-  zoom: ${data.zoom},
-  maxZoom: 16,
-  pitch: 0,
-  bearing: 0,
-  antialias: true
+// Safety net: never let the loading overlay spin forever. If the map fails to
+// fire its 'load' event (e.g. bad data, tile/network failure), hide the loader
+// after a timeout so the user is not stuck on a blank loading screen.
+function hideLoader() {
+  var l = document.getElementById('map-loader');
+  if (l && !l.classList.contains('hidden')) l.classList.add('hidden');
+}
+var loaderSafetyTimer = setTimeout(function () {
+  hideLoader();
+  try { console.warn('[MagicLane] Map did not finish loading within 15s — check data/console for errors.'); } catch (e) {}
+}, 15000);
+
+var map;
+try {
+  map = new maplibregl.Map({
+    container: 'map',
+    style: buildStyle(PALETTES[currentTheme]),
+    center: [${data.center[0]}, ${data.center[1]}],
+    zoom: ${data.zoom},
+    maxZoom: 16,
+    pitch: 0,
+    bearing: 0,
+    antialias: true
+  });
+} catch (err) {
+  hideLoader();
+  try { console.error('[MagicLane] Failed to initialize the map:', err); } catch (e) {}
+  throw err;
+}
+
+// Surface MapLibre runtime errors (tile fetch, style, source) to the console.
+map.on('error', function (e) {
+  try { console.error('[MagicLane] Map error:', (e && e.error && e.error.message) || e); } catch (err) {}
 });
 
 // Native MapLibre controls - navigation (zoom + compass), scale
@@ -2060,53 +2281,148 @@ function fitBoundsFromCoords(coords) {
   map.fitBounds(bounds, { padding: 60, maxZoom: 16, duration: 600 });
 }
 
+/** Collect every overlay coordinate (all routes + all isochrones + markers). */
+function collectAllCoords() {
+  var all = [];
+  routesData.forEach(function(r) { (r.coordinates || []).forEach(function(c) { all.push(c); }); });
+  isochronesData.forEach(function(i) { (i.coordinates || []).forEach(function(c) { all.push(c); }); });
+  geofencesData.forEach(function(g) { (g.coordinates || []).forEach(function(c) { all.push(c); }); });
+  if (markersData) markersData.forEach(function(m) { if (m.coordinates) all.push(m.coordinates); });
+  return all;
+}
+
 function fitToOverlays() {
-  if (routeData) {
-    fitBoundsFromCoords(routeData.geometry.coordinates);
-    return;
-  }
-  if (isochroneData) {
-    fitBoundsFromCoords(isochroneData.geometry.coordinates[0]);
-    return;
-  }
-  if (markersData && markersData.length > 0) {
-    fitBoundsFromCoords(markersData.map(function(m){ return m.coordinates; }));
-  }
+  var all = collectAllCoords();
+  if (all.length > 0) fitBoundsFromCoords(all);
 }
 
 function addOverlays() {
-  if (routeData && !map.getSource('route')) {
-    map.addSource('route', { type: 'geojson', data: routeData });
-    map.addLayer({ id: 'route-glow', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3d9bff', 'line-width': 14, 'line-opacity': 0.18, 'line-blur': 6 } });
-    map.addLayer({ id: 'route-outline', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f4880', 'line-width': 7, 'line-opacity': 0.85 } });
-    map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#3d9bff', 'line-width': 4 } });
+  // Draw every route as its own source so each can carry a distinct color. When several
+  // routes overlap the same road, a fixed per-route pixel offset fans the shared segments
+  // into parallel, individually visible lines instead of hiding all but the top one. The
+  // offsets are centred on the true path so the bundle stays anchored to the road.
+  var routeCount = routesData.length;
+  var ROUTE_OFFSET_STEP = 5;
+  routesData.forEach(function(route, idx) {
+    var srcId = 'route-' + idx;
+    if (map.getSource(srcId)) return;
+    var color = route.color || DEFAULT_ROUTE_COLOR;
+    var lineOffset = routeCount > 1 ? (idx - (routeCount - 1) / 2) * ROUTE_OFFSET_STEP : 0;
+    map.addSource(srcId, { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: route.coordinates } } });
+    map.addLayer({ id: srcId + '-glow', type: 'line', source: srcId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': 14, 'line-opacity': 0.18, 'line-blur': 6, 'line-offset': lineOffset } });
+    map.addLayer({ id: srcId + '-outline', type: 'line', source: srcId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#0f1f33', 'line-width': 7, 'line-opacity': 0.6, 'line-offset': lineOffset } });
+    map.addLayer({ id: srcId + '-line', type: 'line', source: srcId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': 4, 'line-offset': lineOffset } });
+  });
+  // Draw every isochrone polygon as its own source.
+  isochronesData.forEach(function(iso, idx) {
+    var srcId = 'isochrone-' + idx;
+    if (map.getSource(srcId)) return;
+    var color = iso.color || DEFAULT_ISOCHRONE_COLOR;
+    map.addSource(srcId, { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Polygon', coordinates: [iso.coordinates] } } });
+    map.addLayer({ id: srcId + '-fill', type: 'fill', source: srcId, paint: { 'fill-color': color, 'fill-opacity': 0.18 } });
+    map.addLayer({ id: srcId + '-border', type: 'line', source: srcId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': 2.5, 'line-opacity': 0.9 } });
+  });
+  // Draw every geofence polygon as its own source (dashed border to distinguish from isochrones).
+  geofencesData.forEach(function(gf, idx) {
+    var srcId = 'geofence-' + idx;
+    if (map.getSource(srcId)) return;
+    var color = gf.color || DEFAULT_GEOFENCE_COLOR;
+    map.addSource(srcId, { type: 'geojson', data: { type: 'Feature', geometry: { type: 'Polygon', coordinates: [gf.coordinates] } } });
+    map.addLayer({ id: srcId + '-fill', type: 'fill', source: srcId, paint: { 'fill-color': color, 'fill-opacity': 0.16 } });
+    map.addLayer({ id: srcId + '-border', type: 'line', source: srcId, layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': color, 'line-width': 2.5, 'line-opacity': 0.95, 'line-dasharray': [2, 1.5] } });
+  });
+}
+
+// Builds the lead-pin element for a spot shared by several points: a colored map pin with
+// one thin halo ring behind it per hidden point. The points are never moved off the exact
+// coordinate - each hidden point's color simply peeks out as a concentric ring around the
+// pin, so it is clear that more than one point is stacked there.
+function makeStackedPinElement(frontColor, ringColors) {
+  var wrap = document.createElement('div');
+  wrap.style.position = 'relative';
+  wrap.style.width = '27px';
+  wrap.style.height = '41px';
+  wrap.style.overflow = 'visible';
+  // Head centre of the pin within its 27x41 box (the tip sits at the bottom-centre anchor).
+  var headCx = 13.5, headCy = 13.5;
+  // Largest ring first so the smaller (inner) rings paint on top of the larger (outer) ones.
+  for (var i = ringColors.length - 1; i >= 0; i--) {
+    var d = 30 + (i + 1) * 8;
+    var ring = document.createElement('div');
+    ring.style.position = 'absolute';
+    ring.style.width = d + 'px';
+    ring.style.height = d + 'px';
+    ring.style.left = (headCx - d / 2) + 'px';
+    ring.style.top = (headCy - d / 2) + 'px';
+    ring.style.borderRadius = '50%';
+    ring.style.border = '3px solid ' + ringColors[i];
+    ring.style.boxSizing = 'border-box';
+    ring.style.background = 'rgba(255,255,255,0.15)';
+    wrap.appendChild(ring);
   }
-  if (isochroneData && !map.getSource('isochrone')) {
-    map.addSource('isochrone', { type: 'geojson', data: isochroneData });
-    map.addLayer({ id: 'isochrone-fill', type: 'fill', source: 'isochrone', paint: { 'fill-color': '#a855f7', 'fill-opacity': 0.18 } });
-    map.addLayer({ id: 'isochrone-border', type: 'line', source: 'isochrone', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#a855f7', 'line-width': 2.5, 'line-opacity': 0.9 } });
-  }
+  var pin = document.createElement('div');
+  pin.style.position = 'absolute';
+  pin.style.left = '0';
+  pin.style.top = '0';
+  pin.innerHTML = '<svg width="27" height="41" viewBox="0 0 27 41" xmlns="http://www.w3.org/2000/svg">' +
+    '<path d="M13.5 0C6.04 0 0 6.04 0 13.5 0 23.63 13.5 41 13.5 41S27 23.63 27 13.5C27 6.04 20.96 0 13.5 0z" fill="' + frontColor + '" stroke="#ffffff" stroke-width="1.5"/>' +
+    '<circle cx="13.5" cy="13.5" r="5.2" fill="#ffffff" fill-opacity="0.92"/>' +
+    '</svg>';
+  wrap.appendChild(pin);
+  return wrap;
 }
 
 map.on('load', function() {
   mapReady = true;
+  if (loaderSafetyTimer) { clearTimeout(loaderSafetyTimer); loaderSafetyTimer = null; }
   updateZoom();
-  var loader = document.getElementById('map-loader');
-  if (loader) loader.classList.add('hidden');
-  addOverlays();
-  if (routeData) { fitBoundsFromCoords(routeData.geometry.coordinates); }
-  else if (isochroneData) { fitBoundsFromCoords(isochroneData.geometry.coordinates[0]); }
+  hideLoader();
+  try { addOverlays(); } catch (e) { try { console.error('[MagicLane] Failed to draw overlays:', e); } catch (err) {} }
+  var hasLineOrPoly = routesData.length > 0 || isochronesData.length > 0 || geofencesData.length > 0;
   if (markersData && markersData.length > 0) {
-    var markerCoords = [];
-    markersData.forEach(function(mk) {
-      var color = mk.color || '#e53935';
-      var el = new maplibregl.Marker({ color: color }).setLngLat(mk.coordinates).setPopup(new maplibregl.Popup({ offset: 25 }).setText(mk.label || '')).addTo(map);
-      activeMarkers.push(el);
-      markerCoords.push(mk.coordinates);
+    // Group markers by exact coordinate. A group with more than one member renders a single
+    // lead pin plus a halo ring per additional point (so nothing is hidden behind the top
+    // pin). activeMarkers stays index-aligned with markersData - every member index points
+    // at its group's marker - so the results list / fly-to still resolve correctly.
+    var markerGroups = {};
+    var markerGroupOrder = [];
+    markersData.forEach(function(mk, idx) {
+      if (!mk || !mk.coordinates) return;
+      var key = Number(mk.coordinates[0]).toFixed(5) + ',' + Number(mk.coordinates[1]).toFixed(5);
+      if (!markerGroups[key]) { markerGroups[key] = []; markerGroupOrder.push(key); }
+      markerGroups[key].push(idx);
     });
-    if (!routeData && !isochroneData && markerCoords.length > 1) { fitBoundsFromCoords(markerCoords); }
+    activeMarkers.length = markersData.length;
+    markerGroupOrder.forEach(function(key) {
+      var idxs = markerGroups[key];
+      var lead = markersData[idxs[0]];
+      var leadColor = lead.color || '#e53935';
+      var marker;
+      if (idxs.length === 1) {
+        // Popup shows the point's name plus its details line (address, distance, contact).
+        marker = new maplibregl.Marker({ color: leadColor }).setLngLat(lead.coordinates).setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(markerPopupEntry(lead))).addTo(map);
+      } else {
+        var ringColors = idxs.slice(1).map(function(i) { return markersData[i].color || '#e53935'; });
+        // Several points at one spot are often the same place (e.g. a shared route origin),
+        // so list each distinct point once (keyed by name) with its own details line.
+        var seenLabels = {};
+        var popupHtml = idxs
+          .map(function(i) { return markersData[i]; })
+          .filter(function(m) { var t = m.label || ''; if (!t || seenLabels[t]) return false; seenLabels[t] = true; return true; })
+          .map(function(m) { return markerPopupEntry(m); })
+          .join('<div style="height:1px;background:rgba(255,255,255,0.15);margin:6px 0;"></div>');
+        marker = new maplibregl.Marker({ element: makeStackedPinElement(leadColor, ringColors), anchor: 'bottom' }).setLngLat(lead.coordinates).setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(popupHtml)).addTo(map);
+      }
+      idxs.forEach(function(i) { activeMarkers[i] = marker; });
+    });
   }
-  var hasOverlay = !!(routeData || isochroneData || (markersData && markersData.length > 1));
+  // Fit to all overlays together so multi-overlay maps show everything.
+  if (hasLineOrPoly) {
+    fitToOverlays();
+  } else if (markersData && markersData.length > 1) {
+    fitBoundsFromCoords(markersData.map(function(m){ return m.coordinates; }));
+  }
+  var hasOverlay = hasLineOrPoly || (markersData && markersData.length > 1);
   if (hasOverlay) { var fitBtn = document.getElementById('fit-btn'); if (fitBtn) fitBtn.style.display = 'flex'; }
   if (markersData && markersData.length > 0) {
     var rBtn = document.getElementById('results-btn');
@@ -2121,19 +2437,27 @@ map.on('zoom', updateZoom);
 
 function buildLegend() {
   var rows = [];
-  if (routeData) rows.push({ kind: 'line', color: '#3d9bff', text: 'Route' });
-  if (isochroneData) rows.push({ kind: 'fill', color: '#a855f7', text: 'Reachable area' });
-  if (markersData && markersData.length > 0) {
+  var hasRoute = routesData.length > 0;
+  // One legend row per overlay, using each overlay's own color + label.
+  routesData.forEach(function(r) { rows.push({ kind: 'line', color: r.color || DEFAULT_ROUTE_COLOR, text: r.label || 'Route' }); });
+  isochronesData.forEach(function(i) { rows.push({ kind: 'fill', color: i.color || DEFAULT_ISOCHRONE_COLOR, text: i.label || 'Reachable area' }); });
+  geofencesData.forEach(function(g) { rows.push({ kind: 'fill', color: g.color || DEFAULT_GEOFENCE_COLOR, text: g.label || 'Geofence' }); });
+  // For multi-overlay maps the overlay labels already identify everything, so skip the
+  // per-marker semantic rows to avoid a cluttered legend. For single-overlay maps,
+  // keep the original Origin/Destination/Departure/Result breakdown.
+  var multi = (routesData.length + isochronesData.length + geofencesData.length) > 1;
+  if (markersData && markersData.length > 0 && !multi) {
     var seenColors = [];
     markersData.forEach(function(m) { var c = m.color || '#e53935'; if (seenColors.indexOf(c) === -1) seenColors.push(c); });
     seenColors.forEach(function(c) {
       var label;
       if (c === '#4CAF50') {
-        label = (routeData && seenColors.indexOf('#e53935') >= 0) ? 'Origin' : 'Start / End';
+        label = (hasRoute && seenColors.indexOf('#e53935') >= 0) ? 'Origin' : 'Start / End';
       } else if (c === '#e53935') {
-        label = 'Destination';
+        // Red marks a route's destination; on a location-only map it's the centered point.
+        label = hasRoute ? 'Destination' : 'Center';
       } else if (c === '#1E88E5') {
-        label = routeData ? 'Waypoint' : 'Result';
+        label = hasRoute ? 'Waypoint' : 'Result';
       } else if (c === '#7B1FA2') {
         label = 'Departure';
       } else {
@@ -2147,8 +2471,12 @@ function buildLegend() {
   if (!legend) return;
   legend.innerHTML = rows.map(function(r) {
     var sc = r.kind === 'line' ? 'legend-swatch line' : 'legend-swatch';
-    var st = r.kind === 'line' ? 'background:' + r.color + ';' : 'background:' + r.color + ';opacity:0.85;';
-    return '<div class="legend-row"><div class="' + sc + '" style="' + st + '"></div><span class="legend-text">' + r.text + '</span></div>';
+    // Colors come from the server-side palette, but validate anyway so a data-driven
+    // color can never break out of the style attribute; labels carry external place
+    // names and must be escaped like every other DOM write.
+    var safeColor = /^#[0-9a-fA-F]{3,8}$/.test(r.color || '') ? r.color : '#888888';
+    var st = r.kind === 'line' ? 'background:' + safeColor + ';' : 'background:' + safeColor + ';opacity:0.85;';
+    return '<div class="legend-row"><div class="' + sc + '" style="' + st + '"></div><span class="legend-text">' + escapeHtml(r.text) + '</span></div>';
   }).join('');
   legend.style.display = 'block';
 }

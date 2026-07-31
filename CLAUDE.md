@@ -26,44 +26,54 @@ npm run clean                  # Remove build directory
 ## Project Structure
 
 ```
-|-- src/                            # Source code directory
-|   |-- map-server.ts               # Main MCP server implementation
-|   |-- config/                     # Configuration management
-|   |   +-- env.ts                  # Environment variables validation (Zod)
-|   |-- tools/                      # MCP tool implementations
-|   |   |-- base-tool.ts            # Abstract base class for all tools
-|   |   |-- *-tool.ts               # Individual class implementation for each tool
-│   ├-- schemas/                    # Request validation schemas
-│   │   +-- *-parameters.ts         # Individual schema parameters for each service tool
-│   ├-- services/                   # Business logic layer
-│   │   ├-- geofence.ts             # Geofence management operations
-│   │   ├-- interactive-map.ts      # Interactive map overlay resolution
-│   │   ├-- isochrone.ts            # Accessibility analysis
-│   │   ├-- reverse-geocode.ts      # Geocoding reverse functionality
-│   │   ├-- round-trip.ts           # Circular route generation
-│   │   ├-- routing.ts              # Route planning and optimization
-│   │   ├-- search-along-route.ts   # POI discovery along routes
-│   │   ├-- search.ts               # Location search functionality
-│   │   ├-- static-map-render.ts    # Visual map image generation
-│   │   +-- stop-optimization.ts    # Multi-stop route optimization
-│   ├-- types/
-│   │   ├-- enums.ts                # REST API constants
-│   │   +-- index.ts                # Common types and interfaces
-│   └-- utils/
-│       ├-- httpPipeline.ts         # HTTP client with retry/auth policies
-│       ├-- logger.ts               # Logging utility (info level default)
-│       +-- requests.ts             # HTTP client with retry logic
-|-- test/                           # Vitest test suite
-|   |-- integration/                # Integration tests
-|   |-- schemas/                    # Schema validation tests
-|   |-- services/                   # Service tests
-|   |-- tools/                      # Tool tests
-|   +-- utils/                      # Utility tests
-|-- dist/                           # Build output (ESM bundles + type declarations)
-|-- coverage/                       # Test coverage reports
-|-- package.json                    # Project configuration and dependencies
-|-- tsconfig.json                   # TypeScript compiler configuration
-+-- vitest.config.ts                # Vitest test configuration
+|-- src/                              # Source code directory
+|   |-- map-server.ts                 # Main MCP server (stdio transport)
+|   |-- map-server-http.ts            # HTTP/SSE server entry point
+|   |-- version.ts                    # Package name/version constants
+|   |-- config/                       # Configuration management
+|   |   |-- env.ts                    # Environment variable validation (Zod): API key, VERBOSE, HTTP timeout
+|   |   +-- constants.ts              # API endpoints, HTTP/retry, and tool default constants
+|   |-- tools/                        # MCP tool implementations
+|   |   |-- base-tool.ts              # Abstract base class for all tools
+|   |   +-- *-tool.ts                 # One class per tool (location-search, route-planner, isochrone,
+|   |                                 #   round-trip, reverse-geocode, geofence, map-render, interactive-map)
+|   |-- schemas/                      # Zod request/response validation schemas
+|   |   +-- *-parameters.ts           # Schema + inferred types for each tool/service
+|   |-- services/                     # Business logic layer
+|   |   |-- geofence.ts               # Geofence management operations
+|   |   |-- interactive-map.ts        # Interactive map overlay resolution
+|   |   |-- isochrone.ts              # Accessibility analysis
+|   |   |-- reverse-geocode.ts        # Reverse geocoding functionality
+|   |   |-- round-trip.ts             # Circular route generation
+|   |   |-- routing.ts                # Route planning and optimization
+|   |   |-- search-along-route.ts     # POI discovery along routes
+|   |   |-- search.ts                 # Location search functionality
+|   |   |-- static-map-render.ts      # Visual map image generation
+|   |   +-- stop-optimization.ts      # Multi-stop route optimization
+|   |-- apps/                         # MCP Apps (inline UI) resources
+|   |   +-- interactive-map-html.ts   # MapLibre GL JS interactive-map HTML template
+|   |-- types/
+|   |   |-- enums.ts                  # Shared enums / REST API constants
+|   |   +-- index.ts                  # Common types, interfaces, and type guards
+|   +-- utils/
+|       |-- requests.ts               # HTTP client using native fetch (auth, timeout, JSON/binary helpers)
+|       |-- logger.ts                 # stderr logger; info/warn/debug gated by VERBOSE, errors always logged
+|       |-- create-ui-resource.ts     # MCP Apps UI resource helper
+|       |-- polyline.ts               # Encoded-polyline helpers
+|       +-- routing-type.ts           # Routing-type sanitization
+|-- test/                             # Vitest test suite (mirrors src/)
+|   |-- integration/                  # Integration tests
+|   |-- config/                       # Config/env tests
+|   |-- schemas/                      # Schema validation tests
+|   |-- services/                     # Service tests
+|   |-- tools/                        # Tool tests
+|   |-- apps/                         # UI app tests
+|   +-- utils/                        # Utility tests
+|-- dist/                             # Build output (ESM bundles + type declarations)
+|-- coverage/                         # Test coverage reports
+|-- package.json                      # Project configuration and dependencies
+|-- tsconfig.json                     # TypeScript compiler configuration
++-- vitest.config.ts                  # Vitest test configuration
 ```
 
 ## Core Architecture
@@ -72,7 +82,7 @@ npm run clean                  # Remove build directory
 - **Tool Pattern**: Abstract `BaseTool` class extended by concrete tool implementations
 - **Eight Tools**: location_search, route_planner, round_trip, isochrone_calculator, reverse_geocode, geofence_manager, static_map_render and interactive_map
 - **Validation**: Zod schemas for runtime type safety and input validation
-- **API Integration**: MagicLane geospatial services via HTTP pipeline (auth, retry, logging)
+- **API Integration**: MagicLane geospatial services via a native `fetch` HTTP client (auth, per-request timeout)
 - **Testing**: Vitest with comprehensive coverage (tools, services, schemas, utils)
 
 ## Code Style Guidelines
@@ -141,9 +151,9 @@ export async function getExampleContent(params: ExampleParameters): Promise<Exam
 - `src/tools/*Tool.ts` - Individual tool implementations
 - `src/services/` - Core business logic for each geospatial capability
 - `src/schemas/` - Input validation schemas (critical for type safety)
-- `src/utils/httpPipeline.ts` - HTTP client with retry/auth/logging policies
-- `src/utils/logger.ts` - Logger with info level default
-- `src/config/env.ts` - Environment configuration validation
+- `src/utils/requests.ts` - HTTP client (native `fetch`): auth, per-request timeout, JSON/binary helpers
+- `src/utils/logger.ts` - stderr logger; info/warn/debug gated by the `VERBOSE` env var, errors always logged
+- `src/config/env.ts` - Environment configuration validation (Zod): `MAGICLANE_API_KEY`, `VERBOSE`, `HTTP_TIMEOUT_SECONDS`
 - `test/` - Vitest test suite mirroring src/ structure
 - `package.json` - Dependencies and npm scripts
 - `tsconfig.json` - TypeScript configuration (strict mode)

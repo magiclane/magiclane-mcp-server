@@ -34,45 +34,50 @@ export const RenderLocationParametersSchema = z.object({
 /**
  * Simple map parameters for rendering a static map
  */
-export const SimpleMapParametersSchema = z.object({
-  width: z
-    .number()
-    .int()
-    .min(MAP_RENDER_DEFAULTS.MIN_SIZE_PX)
-    .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
-    .default(MAP_RENDER_DEFAULTS.WIDTH_PX)
-    .describe(
-      'Output image width in PIXELS. Integer in [200, 2000]. Default 800. ' +
-        'Change ONLY when the user requests a specific size or aspect ratio.'
-    ),
+export const SimpleMapParametersSchema = z
+  .object({
+    width: z
+      .number()
+      .int()
+      .min(MAP_RENDER_DEFAULTS.MIN_SIZE_PX)
+      .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
+      .default(MAP_RENDER_DEFAULTS.WIDTH_PX)
+      .describe(
+        'Output image width in PIXELS. Integer in [200, 2000]. Default 800. ' +
+          'Change ONLY when the user requests a specific size or aspect ratio.'
+      ),
 
-  height: z
-    .number()
-    .int()
-    .min(MAP_RENDER_DEFAULTS.MIN_SIZE_PX)
-    .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
-    .default(MAP_RENDER_DEFAULTS.HEIGHT_PX)
-    .describe(
-      'Output image height in PIXELS. Integer in [200, 2000]. Default 600. ' +
-        'Change ONLY when the user requests a specific size or aspect ratio.'
-    ),
+    height: z
+      .number()
+      .int()
+      .min(MAP_RENDER_DEFAULTS.MIN_SIZE_PX)
+      .max(MAP_RENDER_DEFAULTS.MAX_SIZE_PX)
+      .default(MAP_RENDER_DEFAULTS.HEIGHT_PX)
+      .describe(
+        'Output image height in PIXELS. Integer in [200, 2000]. Default 600. ' +
+          'Change ONLY when the user requests a specific size or aspect ratio.'
+      ),
 
-  corners: z
-    .array(z.number())
-    .length(4)
-    .optional()
-    .describe(
-      'Bounding box to fit the map view, as exactly four numbers: [minLon, minLat, maxLon, maxLat]. ' +
-        'Longitude range -180 to 180, latitude range -90 to 90. Must satisfy minLon<maxLon and minLat<maxLat. ' +
-        'Provide EITHER `corners` OR `around_location` - NOT both.'
-    ),
+    corners: z
+      .array(z.number())
+      .length(4)
+      .optional()
+      .describe(
+        'Bounding box to fit the map view, as exactly four numbers: [minLon, minLat, maxLon, maxLat]. ' +
+          'Longitude range -180 to 180, latitude range -90 to 90. Must satisfy minLon<maxLon and minLat<maxLat. ' +
+          'Provide EITHER `corners` OR `around_location` - NOT both.'
+      ),
 
-  around_location: RenderLocationParametersSchema.optional().describe(
-    'Center the map on a reference point with an explicit search radius. ' +
-      'Provide EITHER `around_location` OR `corners` - NOT both. ' +
-      'Use this for "show me an area around X" requests.'
-  ),
-});
+    around_location: RenderLocationParametersSchema.optional().describe(
+      'Center the map on a reference point with an explicit search radius. ' +
+        'Provide EITHER `around_location` OR `corners` - NOT both. ' +
+        'Use this for "show me an area around X" requests.'
+    ),
+  })
+  .refine((data) => (data.corners === undefined) !== (data.around_location === undefined), {
+    message: 'Provide exactly one of `corners` or `around_location`.',
+    path: ['corners'],
+  });
 
 /**
  * Universal rendering interface supporting multiple visualization types:
@@ -90,7 +95,7 @@ export const RenderParametersSchema = z.object({
       '"map_location": a static basemap centered on an area or fit to a bounding box (use SimpleMapParametersSchema).'
   ),
 
-  output_format: RenderFormat.describe(
+  output_format: RenderFormat.default(MAP_RENDER_DEFAULTS.OUTPUT_FORMAT).describe(
     'Output image format as a full MIME type. Exactly one of: ' +
       '"image/png" (default; lossless, supports transparency, best for diagrams/markers), ' +
       '"image/jpeg" (lossy; smallest file size; NO transparency), ' +

@@ -153,6 +153,21 @@ describe('getInteractiveMapHtml', () => {
     expect(html).toContain('function toggleInfo()');
   });
 
+  it('should label the info panel header "Extra info"', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    expect(html).toContain('>Extra info<');
+    expect(html).not.toContain('>Route Info<');
+  });
+
+  it('should render structured, color-tinted info sections with a generic geofence header', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    expect(html).toContain('function collectInfoSections');
+    expect(html).toContain('function renderInfoPanel');
+    expect(html).toContain('class="info-bullet"');
+    // Geofence sections use a generic "Geofence" header (name shown only in the body).
+    expect(html).toContain("header: 'Geofence'");
+  });
+
   it('should include the map container element', () => {
     const html = getInteractiveMapHtml(BASE_DATA);
     expect(html).toContain('id="map"');
@@ -215,5 +230,132 @@ describe('getInteractiveMapHtml', () => {
     const html = getInteractiveMapHtml(data);
     expect(html).toContain('"type":"LineString"');
     expect(html).toContain('"type":"Polygon"');
+  });
+
+  // ── composite / multi-overlay rendering ─────────────────────────────────────
+
+  it('should inject empty routesData, isochronesData and geofencesData arrays by default', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    expect(html).toContain('var routesData = [];');
+    expect(html).toContain('var isochronesData = [];');
+    expect(html).toContain('var geofencesData = [];');
+  });
+
+  it('should serialize multiple routes with their colors and labels', () => {
+    const data: InteractiveMapOverlayData = {
+      ...BASE_DATA,
+      routes: [
+        {
+          coordinates: [
+            [2.35, 48.85],
+            [2.36, 48.87],
+          ],
+          color: '#3d9bff',
+          label: 'Route A',
+        },
+        {
+          coordinates: [
+            [2.4, 48.9],
+            [2.41, 48.92],
+          ],
+          color: '#34d399',
+          label: 'Route B',
+        },
+      ],
+    };
+    const html = getInteractiveMapHtml(data);
+    expect(html).not.toContain('var routesData = [];');
+    expect(html).toContain('"label":"Route A"');
+    expect(html).toContain('"label":"Route B"');
+    expect(html).toContain('#3d9bff');
+    expect(html).toContain('#34d399');
+  });
+
+  it('should serialize multiple isochrones', () => {
+    const data: InteractiveMapOverlayData = {
+      ...BASE_DATA,
+      isochrones: [
+        {
+          coordinates: [
+            [2.33, 48.84],
+            [2.37, 48.84],
+            [2.37, 48.87],
+          ],
+          color: '#a855f7',
+          label: '10 min',
+        },
+      ],
+    };
+    const html = getInteractiveMapHtml(data);
+    expect(html).not.toContain('var isochronesData = [];');
+    expect(html).toContain('"label":"10 min"');
+  });
+
+  it('should serialize geofences with their colors and labels', () => {
+    const data: InteractiveMapOverlayData = {
+      ...BASE_DATA,
+      geofences: [
+        {
+          coordinates: [
+            [2.3, 48.8],
+            [2.4, 48.8],
+            [2.4, 48.9],
+            [2.3, 48.9],
+            [2.3, 48.8],
+          ],
+          color: '#f59e0b',
+          label: 'Warehouse A',
+        },
+      ],
+    };
+    const html = getInteractiveMapHtml(data);
+    expect(html).not.toContain('var geofencesData = [];');
+    expect(html).toContain('"label":"Warehouse A"');
+    expect(html).toContain('#f59e0b');
+  });
+
+  it('should include the per-index overlay rendering loop', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    expect(html).toContain('routesData.forEach');
+    expect(html).toContain('isochronesData.forEach');
+    expect(html).toContain('geofencesData.forEach');
+    expect(html).toContain("'route-' + idx");
+    expect(html).toContain("'isochrone-' + idx");
+    expect(html).toContain("'geofence-' + idx");
+  });
+
+  it('should fan overlapping route lines apart with a centred per-route line-offset', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    // Each of the three route line layers (glow/outline/line) carries a line-offset so
+    // routes sharing a road render as parallel, individually visible lines.
+    expect(html).toContain("'line-offset': lineOffset");
+    // The offset is centred on the true path and only applied when >1 route overlaps.
+    expect(html).toContain('routeCount > 1 ? (idx - (routeCount - 1) / 2) * ROUTE_OFFSET_STEP : 0');
+  });
+
+  it('should render coincident points as one lead pin with a colored halo ring per hidden point', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    // Points keep their exact coordinates; each extra point at the same spot becomes a
+    // colored halo ring behind the lead pin so its color still shows.
+    expect(html).toContain('function makeStackedPinElement(frontColor, ringColors)');
+    expect(html).toContain("ring.style.border = '3px solid ' + ringColors[i]");
+    expect(html).toContain('makeStackedPinElement(leadColor, ringColors)');
+    // Markers are grouped by exact coordinate and kept index-aligned with markersData.
+    expect(html).toContain('markerGroups[key].push(idx)');
+    // The stacked-pin popup lists each distinct detail once (identical labels de-duplicated).
+    expect(html).toContain('seenLabels');
+    // The rejected approaches (fan-out and plain opacity) must not be present.
+    expect(html).not.toContain('computeMarkerOffsets');
+    expect(html).not.toContain('MARKER_OPACITY');
+  });
+
+  it('should render each search result with a secondary details line in the list and popup', () => {
+    const html = getInteractiveMapHtml(BASE_DATA);
+    // Results list renders a sub-line under the name when a marker carries details.
+    expect(html).toContain('result-item-sub');
+    expect(html).toContain('mk.secondary');
+    // Marker popups show the name + details via the shared helper (single and stacked).
+    expect(html).toContain('function markerPopupEntry(mk)');
+    expect(html).toContain('markerPopupEntry(lead)');
   });
 });

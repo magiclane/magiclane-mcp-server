@@ -15,60 +15,70 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 - **Round Trip Planning**: Generate circular routes starting and ending at the same location
 - **Geofence Management**: Create and manage geographic boundaries for asset monitoring and location-based services
 - **Renderer Visualization**: Generate visual map images of calculated routes, isochrones, and static maps
-- **Interactive Map**: Display live vector-tile maps with route, isochrone, round trip, and search result overlays directly inside the conversation
+- **Interactive Map**: Display live vector-tile maps with location, route, isochrone, round trip, search result, geofence, and custom coordinate-path overlays directly inside the conversation
 
 ### Tech Stack & Dependencies
 
 - **Runtime**: Node.js 22+ with TypeScript 5.0+
 - **Protocol**: Model Context Protocol (MCP) for AI agent integration
 - **Validation**: Zod runtime schema validation and type inference
-- **HTTP Client**: Axios with HTTP pipeline (auth, retry, logging policies)
+- **HTTP Client**: Native `fetch` API (API-key auth, request timeout via `AbortSignal`, JSON/binary helpers)
 - **API Integration**: MagicLane geospatial services
-- **Testing**: Vitest 3.2.4 with coverage-v8 reporter
+- **Testing**: Vitest 4 with coverage-v8 reporter
 - **Build System**: Rollup for ESM bundling + TypeScript compiler with strict mode
 
 ### Project Architecture
 
 ```
 .
-|-- src/                            # Source code directory
-|   |-- map-server.ts               # Main MCP server implementation
-|   |-- config/                     # Configuration management
-|   |   +-- env.ts                  # Environment variables validation (Zod)
-|   |-- tools/                      # MCP tool implementations
-|   |   |-- base-tool.ts            # Abstract base class for all tools
-|   |   |-- *-tool.ts               # Individual class implementation for each tool
-│   ├-- schemas/                    # Request validation schemas
-│   │   +-- *-parameters.ts         # Individual schema parameters for each service tool
-│   ├-- services/                   # Business logic layer
-│   │   ├-- geofence.ts             # Geofence management operations
-│   │   ├-- interactive-map.ts      # Interactive map overlay resolution
-│   │   ├-- isochrone.ts            # Accessibility analysis
-│   │   ├-- reverse-geocode.ts      # Geocoding reverse functionality
-│   │   ├-- round-trip.ts           # Circular route generation
-│   │   ├-- routing.ts              # Route planning and optimization
-│   │   ├-- search-along-route.ts   # POI discovery along routes
-│   │   ├-- search.ts               # Location search functionality
-│   │   ├-- static-map-render.ts    # Visual map image generation
-│   │   +-- stop-optimization.ts    # Multi-stop route optimization
-│   ├-- types/
-│   │   ├-- enums.ts                # REST API constants
-│   │   +-- index.ts                # Common types and interfaces
-│   └-- utils/
-│       ├-- httpPipeline.ts         # HTTP client with retry/auth policies
-│       ├-- logger.ts               # Logging utility (info level default)
-│       +-- requests.ts             # HTTP client with retry logic
-|-- test/                           # Vitest test suite
-|   |-- integration/                # Integration tests
-|   |-- schemas/                    # Schema validation tests
-|   |-- services/                   # Service tests
-|   |-- tools/                      # Tool tests
-|   +-- utils/                      # Utility tests
-|-- dist/                           # Build output (ESM bundles + type declarations)
-|-- coverage/                       # Test coverage reports
-|-- package.json                    # Project configuration and dependencies
-|-- tsconfig.json                   # TypeScript compiler configuration
-+-- vitest.config.ts                # Vitest test configuration
+|-- src/                              # Source code directory
+|   |-- map-server.ts                 # Main MCP server (stdio transport)
+|   |-- map-server-http.ts            # HTTP/SSE server entry point
+|   |-- version.ts                    # Package name/version constants
+|   |-- config/                       # Configuration management
+|   |   |-- env.ts                    # Environment variable validation (Zod): API key, VERBOSE, HTTP timeout
+|   |   +-- constants.ts              # API endpoints, HTTP/retry, and tool default constants
+|   |-- tools/                        # MCP tool implementations
+|   |   |-- base-tool.ts              # Abstract base class for all tools
+|   |   +-- *-tool.ts                 # One class per tool (location-search, route-planner, isochrone,
+|   |                                 #   round-trip, reverse-geocode, geofence, map-render, interactive-map)
+|   |-- schemas/                      # Zod request/response validation schemas
+|   |   +-- *-parameters.ts           # Schema + inferred types for each tool/service
+|   |-- services/                     # Business logic layer
+|   |   |-- geofence.ts               # Geofence management operations
+|   |   |-- interactive-map.ts        # Interactive map overlay resolution
+|   |   |-- isochrone.ts              # Accessibility analysis
+|   |   |-- reverse-geocode.ts        # Reverse geocoding functionality
+|   |   |-- round-trip.ts             # Circular route generation
+|   |   |-- routing.ts                # Route planning and optimization
+|   |   |-- search-along-route.ts     # POI discovery along routes
+|   |   |-- search.ts                 # Location search functionality
+|   |   |-- static-map-render.ts      # Visual map image generation
+|   |   +-- stop-optimization.ts      # Multi-stop route optimization
+|   |-- apps/                         # MCP Apps (inline UI) resources
+|   |   +-- interactive-map-html.ts   # MapLibre GL JS interactive-map HTML template
+|   |-- types/
+|   |   |-- enums.ts                  # Shared enums / REST API constants
+|   |   +-- index.ts                  # Common types, interfaces, and type guards
+|   +-- utils/
+|       |-- requests.ts               # HTTP client using native fetch (auth, timeout, JSON/binary helpers)
+|       |-- logger.ts                 # stderr logger; info/warn/debug gated by VERBOSE, errors always logged
+|       |-- create-ui-resource.ts     # MCP Apps UI resource helper
+|       |-- polyline.ts               # Encoded-polyline helpers
+|       +-- routing-type.ts           # Routing-type sanitization
+|-- test/                             # Vitest test suite (mirrors src/)
+|   |-- integration/                  # Integration tests
+|   |-- config/                       # Config/env tests
+|   |-- schemas/                      # Schema validation tests
+|   |-- services/                     # Service tests
+|   |-- tools/                        # Tool tests
+|   |-- apps/                         # UI app tests
+|   +-- utils/                        # Utility tests
+|-- dist/                             # Build output (ESM bundles + type declarations)
+|-- coverage/                         # Test coverage reports
+|-- package.json                      # Project configuration and dependencies
+|-- tsconfig.json                     # TypeScript compiler configuration
++-- vitest.config.ts                  # Vitest test configuration
 ```
 
 ## Development Guidelines
@@ -151,7 +161,7 @@ npm run build
 # Start the server (requires build first)
 npm start
 
-# Start in development mode with ts-node
+# Start in development mode with tsx
 npm run dev
 
 # Watch mode for development (auto-restart on changes)
@@ -204,7 +214,7 @@ The MagicLane MCP Server follows a modular architecture with clear separation be
 - **Tool Layer**: Abstract BaseTool class extended by concrete tools implementations
 - **Service Layer**: Business logic for geospatial operations (search, routing, isochrone)
 - **Schema Layer**: Zod validation schemas for type safety and input validation
-- **Utility Layer**: HTTP pipeline (auth, retry, logging), logger, and shared functionality
+- **Utility Layer**: `fetch`-based HTTP client (auth, timeout), VERBOSE-gated logger, and shared functionality
 
 ### Core Patterns
 
@@ -243,7 +253,7 @@ export class MapServer {
    */
   private setupToolHandlers(): void {
     for (const tool of this.tools) {
-      tool.register(this.server);
+      tool.installTo(this.server);
       logger.info(`Registered tool: ${tool.name}`);
     }
   }
@@ -265,57 +275,75 @@ All tools inherit from an abstract `BaseTool` class that enforces consistent str
  * Abstract base class for all MCP tools
  * Enforces consistent structure and error handling across tools
  */
-export abstract class BaseTool<TSchema extends z.ZodTypeAny> {
+export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema extends ZodTypeAny = ZodTypeAny> {
   /** Unique tool identifier */
   abstract readonly name: string;
 
   /** Tool description for AI agents */
   abstract readonly description: string;
 
-  /** Zod schema for input validation */
-  abstract readonly schema: TSchema;
+  /** Tool metadata annotations (title, readOnlyHint, openWorldHint, ...) */
+  abstract readonly annotations: ToolAnnotations;
+
+  /** Zod schema for input validation (passed via the constructor) */
+  readonly inputSchema: InputSchema;
+
+  constructor(params: { inputSchema: InputSchema; outputSchema?: OutputSchema }) {
+    this.inputSchema = params.inputSchema;
+  }
 
   /**
-   * Execute the tool logic (implemented by subclasses)
+   * Tool logic (implemented by subclasses). Input is validated against
+   * `inputSchema` by the MCP SDK before this is invoked.
    */
-  protected abstract execute(input: z.infer<TSchema>): Promise<ToolResult>;
+  abstract run(rawInput: unknown, extra?: RequestHandlerExtra<any, any>): Promise<CallToolResult>;
 
   /**
-   * Register this tool with the MCP server
-   * Wraps execution in try/catch for consistent error handling
+   * Register this tool with the MCP server.
+   * Wraps execution in try/catch: unexpected exceptions are logged with their
+   * real message but returned to the client as a GENERIC error flagged with
+   * `isError: true` (internal details never leak).
    */
-  register(server: McpServer): void {
-    server.tool(this.name, this.description, (this.schema as any).shape, async (input: z.infer<TSchema>) => {
-      try {
-        logger.info(`Executing tool: ${this.name}`);
-        const result = await this.execute(input);
-        logger.info(`Tool ${this.name} completed successfully`);
-        return result;
-      } catch (error) {
-        logger.error(`Error in tool ${this.name}: ${error}`);
-        return {
-          content: [
-            {
-              type: 'text' as const,
-              text: JSON.stringify({
-                error: error instanceof Error ? error.message : 'Unknown error occurred',
-              }),
-            },
-          ],
-        };
+  installTo(server: McpServer): RegisteredTool {
+    return server.registerTool(
+      this.name,
+      {
+        title: this.annotations.title,
+        description: this.description,
+        inputSchema: (this.inputSchema as unknown as z.ZodObject<any>).shape,
+        annotations: this.annotations,
+      },
+      async (args: any, extra: any) => {
+        try {
+          return await this.run(args, extra);
+        } catch (error) {
+          this.log('error', error instanceof Error ? error.message : 'Unknown error occurred');
+          return this.errorResponse({
+            error: `${this.name} failed due to an unexpected internal error`,
+            status_code: 500,
+          });
+        }
       }
-    });
+    );
   }
 
   /** Helper to create text response */
-  protected textResponse(data: unknown): ToolResult {
+  protected textResponse(data: unknown): CallToolResult {
     return {
       content: [{ type: 'text', text: JSON.stringify(data) }],
     };
   }
 
+  /** Helper to create an error response (marks the result with isError: true) */
+  protected errorResponse(error: unknown): CallToolResult {
+    return {
+      content: [{ type: 'text', text: JSON.stringify(error) }],
+      isError: true,
+    };
+  }
+
   /** Helper to create image response */
-  protected imageResponse(buffer: Uint8Array, mimeType: string = 'image/png'): ToolResult {
+  protected imageResponse(buffer: Uint8Array, mimeType: string = 'image/png'): CallToolResult {
     const base64Image = Buffer.from(buffer).toString('base64');
     return {
       content: [{ type: 'image', data: base64Image, mimeType }],
@@ -333,11 +361,21 @@ export abstract class BaseTool<TSchema extends z.ZodTypeAny> {
  */
 export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> {
   readonly name = 'location_search';
-  readonly description = 'Use this tool only when the user explicitly asks to search for a place or coordinates';
-  readonly schema = SearchParametersSchema;
+  readonly description = 'Search for locations, places, and points of interest ...';
+  readonly annotations = {
+    title: 'Location Search',
+    readOnlyHint: true,
+    openWorldHint: true,
+  };
 
-  protected async execute(input: SearchParameters): Promise<ToolResult> {
+  constructor() {
+    super({ inputSchema: SearchParametersSchema });
+  }
+
+  async run(rawInput: unknown): Promise<CallToolResult> {
+    const input = rawInput as SearchParameters;
     const searchResponse = await getSearchContent(input);
+    if (isErrorResponse(searchResponse)) return this.errorResponse(searchResponse);
     return this.textResponse(searchResponse);
   }
 }
@@ -387,13 +425,13 @@ export type SearchParameters = z.infer<typeof SearchParametersSchema>;
 
 ### Testing Framework
 
-The project uses Vitest 3.2.4 with comprehensive coverage reporting:
+The project uses Vitest 4 with comprehensive coverage reporting:
 
 #### Test Structure
 
 ```typescript
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { LocationSearchTool } from '../../src/tools/LocationSearchTool';
+import { LocationSearchTool } from '../../src/tools/location-search-tool.js';
 import * as searchService from '../../src/services/search';
 
 /**
@@ -440,6 +478,6 @@ describe('LocationSearchTool', () => {
 3. **Error Handling**: Consistent error propagation and sanitization across all layers
 4. **Modularity**: Clear separation between tool, service, schema, and utility layers
 5. **Testing**: Comprehensive test coverage with Vitest (tools, services, schemas, utils)
-6. **Security**: Input validation, API key protection, and HTTP pipeline with auth/retry policies
+6. **Security**: Input validation, API key protection, and a `fetch`-based HTTP client with per-request timeouts
 
 Consistency is key to maintainability. When adding new features or tools, study how similar functionality is implemented and maintain the same patterns and conventions throughout the codebase.

@@ -39,10 +39,20 @@ export class MapServer {
   ];
 
   constructor() {
-    this.server = new McpServer({
-      name: NAME,
-      version: VERSION,
-    });
+    this.server = new McpServer(
+      {
+        name: NAME,
+        version: VERSION,
+      },
+      {
+        // Declare the logging capability so tool `this.log(...)` calls are delivered
+        // to the client instead of being silently dropped by the SDK.
+        capabilities: {
+          tools: {},
+          logging: {},
+        },
+      }
+    );
 
     this.setupToolHandlers();
   }
@@ -78,13 +88,16 @@ export class MapServer {
    *
    * Closes all active connections, releases resources, and then terminates the process.
    * Any errors during shutdown are logged and cause a non-zero exit code.
+   *
+   * @param {number} exitCode - Process exit code on successful shutdown. Pass a
+   *   non-zero code when shutting down after a crash so supervisors restart us.
    */
-  async shutdown(): Promise<void> {
+  async shutdown(exitCode = 0): Promise<void> {
     logger.info('Shutting down Magic Lane MCP Server...');
     try {
       await this.server.close();
       logger.info('Server closed successfully');
-      process.exit(0);
+      process.exit(exitCode);
     } catch (error) {
       logger.error(`Error during shutdown: ${error}`);
       process.exit(1);
@@ -136,15 +149,15 @@ async function main(): Promise<void> {
     await mapServer.shutdown();
   });
 
-  // Handle uncaught errors
+  // Handle uncaught errors: exit non-zero so supervisors treat this as a crash.
   process.on('uncaughtException', (error) => {
     logger.error(`Uncaught exception: ${error}`);
-    void mapServer.shutdown();
+    void mapServer.shutdown(1);
   });
 
   process.on('unhandledRejection', (reason, promise) => {
     logger.error(`Unhandled rejection at ${promise}, reason: ${reason}`);
-    void mapServer.shutdown();
+    void mapServer.shutdown(1);
   });
 
   await mapServer.start();

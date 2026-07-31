@@ -7,7 +7,7 @@ import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
 import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { isErrorResponse } from '../types/index.js';
-import type { ErrorResponse } from '../types/index.js';
+import type { ErrorResponse, RenderedFrame } from '../types/index.js';
 import { getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { buildRouteInstructionsSummary } from './routing.js';
@@ -35,7 +35,6 @@ interface RoundTripPayload {
   waypoints: Coordinates[];
   avoid: string[];
   profile?: string;
-  alternatives: number;
   locale: string;
   geometry: string;
   departure_time: number;
@@ -92,7 +91,6 @@ function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coord
     waypoints: [waypoints],
     avoid: parameters.avoid,
     profile: resolvedProfile,
-    alternatives: parameters.number_of_routes - 1,
     locale: parameters.locale,
     geometry: String(GeometryFormat.Enum.lineString),
     departure_time: parameters.departure_time,
@@ -208,22 +206,33 @@ export async function getRoundTripCoordinates(
  *
  * Combines round-trip route calculation with map rendering to produce a visual representation
  * of the circular journey path. The rendered map shows the complete route from start point
- * back to the same location.
+ * back to the same location. The route is calculated once and reused for both the rendered
+ * image and the returned {@link RoutingResponse} details (distance, duration, instructions,
+ * waypoints), so callers get the visual and its data from a single call.
  *
  * @param {RoundTripParameters} roundTripParams - Complete round-trip configuration including transport mode and time range
  * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
- * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with round-trip route overlay, or error details if calculation fails
+ * @returns {Promise<RenderedFrame<RoutingResponse> | ErrorResponse>} Rendered map frame with round-trip route overlay plus route details, or error details if calculation fails
  */
 export async function getRoundTripFrame(
   roundTripParams: RoundTripParameters,
   outputFormat: string
-): Promise<Uint8Array | ErrorResponse> {
-  const waypoints = await getRoundTripCoordinates(roundTripParams);
-
-  if (isErrorResponse(waypoints) || !Array.isArray(waypoints)) {
-    return waypoints;
+): Promise<RenderedFrame<RoutingResponse> | ErrorResponse> {
+  const routesResult: RoutingResult | ErrorResponse = await getRoundTripApiResponse(roundTripParams);
+  if (isErrorResponse(routesResult)) {
+    return routesResult;
   }
 
-  const renderResult = await getRenderedPath(waypoints, outputFormat);
-  return renderResult;
+  if (!routesResult.route.points?.coordinates) {
+    return createErrorResponse('Round trip coordinates are not available.', 500);
+  }
+
+  const coordinates = routesResult.route.points.coordinates.map((coord: number[]) => [coord[0], coord[1]]);
+  const image = await getRenderedPath(coordinates, outputFormat);
+  if (isErrorResponse(image)) {
+    return image;
+  }
+
+  const info = buildRouteInstructionsSummary(routesResult.route, routesResult.waypoints);
+  return { image, info };
 }

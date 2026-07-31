@@ -8,7 +8,7 @@ import type { Coordinates, WaypointResponse } from '../schemas/waypoints-paramet
 import { fetchApiResponse, wrapError, createErrorResponse } from '../utils/requests.js';
 import { sanitizeRoutingType } from '../utils/routing-type.js';
 import { isErrorResponse } from '../types/index.js';
-import type { ErrorResponse } from '../types/index.js';
+import type { ErrorResponse, RenderedFrame } from '../types/index.js';
 import { getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { API_ENDPOINTS } from '../config/constants.js';
@@ -130,23 +130,28 @@ export async function getIsochroneContent(
  * Generates a visual map frame displaying isochrone polygons for geographical visualization
  *
  * Combines isochrone polygon calculation with map rendering to produce a visual representation
- * of reachability areas.
+ * of reachability areas. The isochrone is computed once and reused for both the rendered image
+ * and the returned {@link IsochroneResponse} details, so callers get the visual and its data
+ * from a single call.
  *
  * @param {IsochroneParameters} isochroneParams - Complete isochrone configuration including transport mode and time ranges
  * @param {string} outputFormat - Desired image format for the rendered output ('jpeg', 'png' or 'webp')
- * @returns {Promise<Uint8Array | ErrorResponse>} Rendered map frame with isochrone overlay, or error details if calculation fails
+ * @returns {Promise<RenderedFrame<IsochroneResponse> | ErrorResponse>} Rendered map frame with isochrone overlay plus isochrone details, or error details if calculation fails
  */
 export async function getIsochroneFrame(
   isochroneParams: IsochroneParameters,
   outputFormat: string
-): Promise<Uint8Array | ErrorResponse> {
+): Promise<RenderedFrame<IsochroneResponse> | ErrorResponse> {
   const route = await getIsochroneContent(isochroneParams);
   if (isErrorResponse(route)) {
     return route;
   }
 
   const waypoints = route.points.coordinates;
-  const renderResult = await getRenderedPath(waypoints, outputFormat);
+  const image = await getRenderedPath(waypoints, outputFormat);
+  if (isErrorResponse(image)) {
+    return image;
+  }
 
-  return renderResult;
+  return { image, info: route };
 }
