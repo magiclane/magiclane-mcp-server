@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { fileURLToPath } from 'node:url';
 import { MapServer } from '../../src/map-server.js';
 import * as routing from '../../src/services/routing.js';
 import * as search from '../../src/services/search.js';
@@ -144,7 +145,7 @@ describe('MapServer', () => {
         },
       };
 
-      vi.spyOn(isochrone, 'getIsochroneContent').mockResolvedValue(mockIsochroneResponse);
+      vi.spyOn(isochrone, 'getIsochroneContent').mockResolvedValue({ isochrones: [mockIsochroneResponse] });
 
       expect(isochrone.getIsochroneContent).toBeDefined();
     });
@@ -342,7 +343,7 @@ describe('MapServer', () => {
       mapServer = new MapServer();
       expect((mapServer as any).tools).toBeDefined();
       expect(Array.isArray((mapServer as any).tools)).toBe(true);
-      expect((mapServer as any).tools.length).toBe(8);
+      expect((mapServer as any).tools.length).toBe(10);
     });
   });
 
@@ -368,7 +369,7 @@ describe('MapServer', () => {
     it('should register IsochroneTool', () => {
       mapServer = new MapServer();
       const tools = (mapServer as any).tools;
-      const isochroneTool = tools.find((t: any) => t.name === 'isochrone_calculator');
+      const isochroneTool = tools.find((t: any) => t.name === 'isochrone');
 
       expect(isochroneTool).toBeDefined();
       expect(isochroneTool.description).toContain('isochrone');
@@ -426,60 +427,49 @@ describe('MapServer', () => {
       processExitSpy = vi.spyOn(process, 'exit').mockImplementation(() => undefined as never);
     });
 
-    it('should handle SIGINT signal gracefully', async () => {
-      const sigintHandler = process
-        .listeners('SIGINT')
-        .find((listener) => listener.toString().includes('SIGINT signal'));
-
-      if (sigintHandler && typeof sigintHandler === 'function') {
-        await sigintHandler('SIGINT');
-        // Verify shutdown would be called (in actual implementation)
+    it('should register signal and crash handlers that shut the server down when run', async () => {
+      // Start main() as Node would when run with this file, with a do-nothing stdio transport
+      // and process.on captured, so nothing is attached to the test process itself.
+      const handlers: Record<string, ((...args: unknown[]) => unknown)[]> = {};
+      vi.spyOn(process, 'on').mockImplementation(((event: string, handler: (...args: unknown[]) => unknown) => {
+        (handlers[event] ??= []).push(handler);
+        return process;
+      }) as typeof process.on);
+      vi.doMock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+        StdioServerTransport: class {
+          start = async (): Promise<void> => {};
+          close = async (): Promise<void> => {};
+          send = async (): Promise<void> => {};
+        },
+      }));
+      vi.resetModules();
+      const savedScript = process.argv[1];
+      process.argv[1] = fileURLToPath(new URL('../../src/map-server.ts', import.meta.url));
+      try {
+        await import('../../src/map-server.js');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      } finally {
+        process.argv[1] = savedScript;
+        vi.doUnmock('@modelcontextprotocol/sdk/server/stdio.js');
       }
 
-      // Verify the handler exists
-      expect(process.listenerCount('SIGINT')).toBeGreaterThan(0);
-    });
-
-    it('should handle SIGTERM signal gracefully', async () => {
-      const sigtermHandler = process
-        .listeners('SIGTERM')
-        .find((listener) => listener.toString().includes('SIGTERM signal'));
-
-      if (sigtermHandler && typeof sigtermHandler === 'function') {
-        await sigtermHandler('SIGTERM');
+      for (const signal of ['SIGINT', 'SIGTERM']) {
+        expect(handlers[signal]).toHaveLength(1);
+        processExitSpy.mockClear();
+        await handlers[signal][0](signal);
+        expect(processExitSpy).toHaveBeenCalledWith(0);
       }
-
-      // Verify the handler exists
-      expect(process.listenerCount('SIGTERM')).toBeGreaterThan(0);
-    });
-
-    it('should handle uncaughtException errors', () => {
-      const uncaughtHandler = process
-        .listeners('uncaughtException')
-        .find((listener) => listener.toString().includes('Uncaught exception'));
-
-      if (uncaughtHandler && typeof uncaughtHandler === 'function') {
-        const testError = new Error('Test uncaught exception');
-        uncaughtHandler(testError, 'uncaughtException');
-      }
-
-      // Verify the handler exists
-      expect(process.listenerCount('uncaughtException')).toBeGreaterThan(0);
-    });
-
-    it('should handle unhandledRejection errors', () => {
-      const unhandledHandler = process
-        .listeners('unhandledRejection')
-        .find((listener) => listener.toString().includes('Unhandled rejection'));
-
-      if (unhandledHandler && typeof unhandledHandler === 'function') {
-        const testReason = 'Test rejection reason';
-        const testPromise = Promise.reject(testReason);
-        unhandledHandler(testReason, testPromise);
-      }
-
-      // Verify the handler exists
-      expect(process.listenerCount('unhandledRejection')).toBeGreaterThan(0);
+      // Crash paths shut down with exit code 1, so supervisors restart the server.
+      const settle = (): Promise<unknown> => new Promise((resolve) => setTimeout(resolve, 20));
+      processExitSpy.mockClear();
+      handlers.uncaughtException[0](new Error('Test uncaught exception'));
+      await settle();
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+      processExitSpy.mockClear();
+      handlers.unhandledRejection[0]('Test rejection reason', Promise.resolve());
+      await settle();
+      expect(processExitSpy).toHaveBeenCalledWith(1);
+      vi.resetModules();
     });
 
     it('should handle shutdown successfully', async () => {
@@ -508,11 +498,21 @@ describe('MapServer', () => {
   });
 
   describe('main() fatal error handler', () => {
-    it('should not auto-start module in test environment (module import guard)', async () => {
-      const server1 = new MapServer();
-      const server2 = new MapServer();
-      expect(server1.getServer()).toBeDefined();
-      expect(server2.getServer()).toBeDefined();
+    it('should not start a server when the module is imported rather than run', async () => {
+      const connect = vi.fn();
+      vi.doMock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
+        StdioServerTransport: class {
+          constructor() {
+            connect();
+          }
+        },
+      }));
+      vi.resetModules();
+      await import('../../src/map-server.js');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(connect).not.toHaveBeenCalled();
+      vi.doUnmock('@modelcontextprotocol/sdk/server/stdio.js');
+      vi.resetModules();
     });
   });
 
@@ -543,8 +543,14 @@ describe('MapServer', () => {
       // Clear module registry so map-server.js re-executes (runs main().catch())
       vi.resetModules();
 
-      // Fresh import - module-level main().catch(...) fires
-      await import('../../src/map-server.js');
+      // Fresh import, as if Node had been started with this file: main().catch(...) fires
+      const savedScript = process.argv[1];
+      process.argv[1] = fileURLToPath(new URL('../../src/map-server.ts', import.meta.url));
+      try {
+        await import('../../src/map-server.js');
+      } finally {
+        process.argv[1] = savedScript;
+      }
 
       // Yield to the micro/macro task queue so async main() can reject
       await new Promise((resolve) => setTimeout(resolve, 200));

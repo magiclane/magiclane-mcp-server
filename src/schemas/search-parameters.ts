@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { TargetType, PoiCategoriesType } from '../types/enums.js';
-import { SEARCH_DEFAULTS, GEO_LIMITS } from '../config/constants.js';
+import { TargetType, PoiCategoriesType, POI_BROAD_CATEGORIES } from '../types/enums.js';
+import { SEARCH_DEFAULTS, GEO_LIMITS, INPUT_LIMITS } from '../config/constants.js';
 import { z } from 'zod';
 
 /**
@@ -41,15 +41,53 @@ export const ReferenceLocationSchema = z
       .optional()
       .describe(
         'Free-text place name that scopes the search to a geographic area, e.g. "Paris", "California", "Germany". ' +
-          'Use city, region, or country names - NOT street addresses. ' +
+          'A city, region or country is resolved most reliably; a landmark with its city ("Times Square, New York") ' +
+          'also works and anchors the search at the landmark. ' +
           'Provide either this OR coordinates (or both); at least one is required. ' +
           'Prefer coordinates when known.'
       ),
   })
   .refine((data) => data.coordinates !== undefined || data.location_text !== undefined, {
-    message: "Either 'coordinates' or 'location_text' must be provided",
+    error: "Either 'coordinates' or 'location_text' must be provided",
     path: ['coordinates', 'location_text'],
   });
+
+/**
+ * A POI category published as a plain string: the server still accepts only the values of
+ * {@link PoiCategoriesType}. Used wherever a place name is resolved inside another tool
+ * (route stops, isochrone departures, map overlays), where the 279-value list would be
+ * repeated in every tool definition; location_search itself publishes the full list.
+ */
+const PoiCategoryNameSchema = z.string().pipe(PoiCategoriesType);
+
+/**
+ * The `poi_categories` field, with each entry checked by `item`.
+ *
+ * @param item - Schema of one category: the published enum or the plain-string form
+ * @returns The optional, bounded array field with its description
+ */
+function poiCategoriesField<T extends typeof PoiCategoriesType | typeof PoiCategoryNameSchema>(
+  item: T
+): z.ZodOptional<z.ZodArray<T>> {
+  const listed =
+    item === PoiCategoriesType
+      ? '(every value is listed in the enum). '
+      : '(any category of the location_search tool; an unknown one is rejected with the valid list). ';
+  return z
+    .array(item)
+    .max(INPUT_LIMITS.MAX_LIST_VALUES)
+    .optional()
+    .describe(
+      'POI category filters. REQUIRED when target="pois"; ignored otherwise. ' +
+        'Use a DETAILED category when the user names a kind of place, e.g. "pharmacy", "bakery", "restaurant", ' +
+        '"hotel", "hospital", "grocery", "atm", "car_wash", "train_station", "museum", "car_park", ' +
+        '"charging_station" ' +
+        listed +
+        `Use a BROAD category for a general need: ${POI_BROAD_CATEGORIES.map((c) => `"${c}"`).join(', ')}; ` +
+        'Wikipedia articles: "wiki" or "wikipedia". ' +
+        'Pick the narrowest category that matches the user intent.'
+    );
+}
 
 /**
  * Input parameters schema for search operations
@@ -76,19 +114,7 @@ export const SearchParametersSchema = z.object({
       'CRITICAL: when target="pois", you MUST also provide at least one entry in poi_categories.'
   ),
 
-  poi_categories: z
-    .array(PoiCategoriesType)
-    .optional()
-    .describe(
-      'POI category filters. REQUIRED when target="pois"; ignored otherwise. ' +
-        'Provide one or more values from this exact set: ' +
-        '"gas_stations", "parking", "food&drink", "accommodation", "medical_services", ' +
-        '"shopping" (shops, supermarkets, malls), "car_services", "public_transport", ' +
-        '"education", "entertainment", "public_services", "geographic_area", "business", ' +
-        '"sightseeing", "religious_places", "roadside", "sports", "uncategorized", "hydrants", ' +
-        '"emergency_services_support", "civil_emergency_infrastructure". ' +
-        'Pick the narrowest category that matches the user intent.'
-    ),
+  poi_categories: poiCategoriesField(PoiCategoryNameSchema),
 
   reference_location: ReferenceLocationSchema.describe(
     'Geographic context that biases and ranks the search. REQUIRED. ' +
@@ -119,3 +145,11 @@ export const SearchParametersSchema = z.object({
  * TypeScript type derived from the search parameters schema
  */
 export type SearchParameters = z.infer<typeof SearchParametersSchema>;
+
+/**
+ * Input of the location_search tool: the search parameters with the full list of POI
+ * categories published in the tool definition.
+ */
+export const LocationSearchParametersSchema = SearchParametersSchema.extend({
+  poi_categories: poiCategoriesField(PoiCategoriesType),
+});

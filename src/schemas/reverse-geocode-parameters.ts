@@ -4,7 +4,7 @@
  */
 
 import { WaypointLocationSchema } from './waypoints-parameters.js';
-import { GEO_LIMITS, SEARCH_DEFAULTS, POLYGON_DEFAULTS } from '../config/constants.js';
+import { GEO_LIMITS, INPUT_LIMITS, SEARCH_DEFAULTS, POLYGON_DEFAULTS } from '../config/constants.js';
 import { z } from 'zod';
 
 /**
@@ -63,6 +63,7 @@ export const PolygonSchema = z
     coordinates: z
       .array(z.array(z.number()))
       .min(POLYGON_DEFAULTS.MIN_POINTS, 'A polygon must have at least 3 points')
+      .max(INPUT_LIMITS.MAX_SHAPE_POINTS)
       .optional()
       .describe(
         'Polygon vertices as an ordered array of [longitude, latitude] pairs. Minimum 3 points. ' +
@@ -71,7 +72,7 @@ export const PolygonSchema = z
       ),
   })
   .refine((data) => data.polyline !== undefined || data.coordinates !== undefined, {
-    message: "Either 'coordinates' or 'polyline' must be provided",
+    error: "Either 'coordinates' or 'polyline' must be provided",
     path: ['coordinates', 'polyline'],
   });
 
@@ -94,7 +95,7 @@ export const InAreaSchema = z
     ),
   })
   .refine((data) => data.polygon !== undefined || data.circle !== undefined || data.bbox !== undefined, {
-    message: 'At least one area type (polygon, circle, bbox) must be provided',
+    error: 'At least one area type (polygon, circle, bbox) must be provided',
     path: ['polygon', 'circle', 'bbox'],
   });
 
@@ -112,6 +113,7 @@ export const AlongPathSchema = z.object({
 
   coordinates: z
     .array(z.array(z.number()))
+    .max(INPUT_LIMITS.MAX_SHAPE_POINTS)
     .optional()
     .describe(
       'Path as an ordered array of [longitude, latitude] points. ' +

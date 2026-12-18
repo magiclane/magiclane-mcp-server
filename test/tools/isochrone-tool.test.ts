@@ -18,11 +18,11 @@ describe('IsochroneTool', () => {
   });
 
   it('should have correct metadata', () => {
-    expect(tool.name).toBe('isochrone_calculator');
+    expect(tool.name).toBe('isochrone');
     expect(tool.description).toContain('isochrone');
     expect(tool.inputSchema).toBeDefined();
     expect(tool.annotations).toBeDefined();
-    expect(tool.annotations.title).toBe('Isochrone Calculator');
+    expect(tool.annotations.title).toBe('Isochrone');
   });
 
   describe('run - without rendering', () => {
@@ -33,7 +33,7 @@ describe('IsochroneTool', () => {
         points: { type: 'lineString' as const, coordinates: [], polyline: '' },
         bbox: [0, 0, 1, 1] as [number, number, number, number],
       };
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(mockIsochroneData);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({ isochrones: [mockIsochroneData] });
 
       const result = await (tool as any).run({
         departure: {
@@ -48,7 +48,7 @@ describe('IsochroneTool', () => {
 
       expect(result.content[0].type).toBe('text');
       const data = JSON.parse(result.content[0].text);
-      expect(data).toEqual(mockIsochroneData);
+      expect(data).toEqual({ isochrones: [mockIsochroneData] });
     });
 
     it('should handle errors in content mode', async () => {

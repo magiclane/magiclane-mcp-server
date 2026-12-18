@@ -17,6 +17,7 @@ import type {
   GeofenceFeatureAPIResponse,
   CheckGeofencesAPIResponse,
   GeofenceBoxFeaturesAPIResponse,
+  GeofenceSearchResult,
 } from '../schemas/geofence-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
 import { isErrorResponse } from '../types/index.js';
@@ -25,6 +26,35 @@ import { API_ENDPOINTS } from '../config/constants.js';
 import type { Coordinates } from '../schemas/waypoints-parameters.js';
 import { getCoordinateLocation } from './search.js';
 import type { BoundingBoxArea } from '../schemas/reverse-geocode-parameters.js';
+
+type GeofenceShape = Pick<CreateGeofenceParameters['geofences'][number], 'geojson_area'>['geojson_area'];
+
+/**
+ * Resolves the area of a geofence to the coordinates the API stores: a closed polygon ring,
+ * a circle as [center, [radius, radius]], or a rectangle as its two corners.
+ *
+ * @param area - The polygon, circle or bbox given by the caller
+ * @returns The coordinates, or an error when the area is empty or its center cannot be resolved
+ */
+async function resolveGeofenceCoordinates(area: GeofenceShape): Promise<number[][] | ErrorResponse> {
+  if (area.polygon) {
+    const polygon = area.polygon;
+    const last = polygon[polygon.length - 1];
+    return polygon[0][0] === last[0] && polygon[0][1] === last[1] ? polygon : [...polygon, polygon[0]];
+  }
+  if (area.circle) {
+    const center: Coordinates | ErrorResponse = await getCoordinateLocation(area.circle.center);
+    if (isErrorResponse(center)) return center;
+    return [center, [area.circle.radius, area.circle.radius]];
+  }
+  if (area.bbox) {
+    return [
+      [area.bbox.west, area.bbox.south],
+      [area.bbox.east, area.bbox.north],
+    ];
+  }
+  return createErrorResponse('Invalid geofence geometry: no valid area provided', 400);
+}
 
 /**
  * Creates one or more geofences with specified geometries and properties.
@@ -39,25 +69,9 @@ import type { BoundingBoxArea } from '../schemas/reverse-geocode-parameters.js';
 export async function createGeofence(parameters: CreateGeofenceParameters): Promise<string[] | ErrorResponse> {
   const resolvedCoordinates: number[][][] = [];
   for (const gf of parameters.geofences) {
-    if (gf.geojson_area.polygon) {
-      const polygon = gf.geojson_area.polygon;
-      resolvedCoordinates.push(
-        polygon[0][0] === polygon[polygon.length - 1][0] && polygon[0][1] === polygon[polygon.length - 1][1]
-          ? polygon
-          : [...polygon, polygon[0]]
-      );
-    } else if (gf.geojson_area.circle) {
-      const coordinates: Coordinates | ErrorResponse = await getCoordinateLocation(gf.geojson_area.circle.center);
-      if (isErrorResponse(coordinates)) return coordinates;
-      resolvedCoordinates.push([coordinates, [gf.geojson_area.circle.radius, gf.geojson_area.circle.radius]]);
-    } else if (gf.geojson_area.bbox) {
-      resolvedCoordinates.push([
-        [gf.geojson_area.bbox.west, gf.geojson_area.bbox.south],
-        [gf.geojson_area.bbox.east, gf.geojson_area.bbox.north],
-      ]);
-    } else {
-      return createErrorResponse('Invalid geofence geometry: no valid area provided', 400);
-    }
+    const coordinates = await resolveGeofenceCoordinates(gf.geojson_area);
+    if (isErrorResponse(coordinates)) return coordinates;
+    resolvedCoordinates.push(coordinates);
   }
 
   const payload = {
@@ -115,33 +129,36 @@ async function getGeofenceAreasByIds(geofence_ids: string[]): Promise<GeofenceFe
     return wrapError('Failed to list geofences', result);
   }
 
-  if (!Array.isArray(result.features) || result.features.length === 0) {
+  if (!Array.isArray(result.features)) {
     return createErrorResponse('Invalid response format from geofence listing', 500);
+  }
+  // An unknown ID is the caller's mistake, not a server fault.
+  if (result.features.length === 0) {
+    return createErrorResponse(`No geofence found with the ID(s): ${geofence_ids.join(', ')}`, 404);
   }
 
   return result.features;
 }
 
 /**
- * Retrieves detailed information about specific geofences
+ * Searches geofences by keywords and/or a bounding box, one page at a time.
  *
- * Returns the complete geofence configuration including geometry, metadata,
- * tags, and timestamps for given geofence IDs.
- *
- * @param {string[]} geofence_ids - Geofence IDs to retrieve
- * @param {BoundingBoxArea} parameters - Bounding box limits for geofence search
- * @returns {Promise<GeofenceFeature[] | ErrorResponse>} Array of geofence objects with full details or error details
+ * @param {GetGeofencesParameters} parameters - `keywords`, `box_limited`, `page` and `per_page` of the read
+ * @returns {Promise<GeofenceSearchResult | ErrorResponse>} The geofences of the page with its paging, or an error
+ * @internal
  */
-async function getListOfGeofencesInBox(
-  geofence_ids: string[],
-  parameters: BoundingBoxArea
-): Promise<GeofenceFeature[] | ErrorResponse> {
+async function searchGeofencesByKeywords(
+  parameters: GetGeofencesParameters
+): Promise<{ geofences: GeofenceFeature[]; page?: GeofenceSearchResult['page'] } | ErrorResponse> {
+  const box: BoundingBoxArea | undefined = parameters.box_limited;
   const payload = {
-    p_geofence_ids: geofence_ids,
-    p_min_latitude: parameters.south,
-    p_min_longitude: parameters.west,
-    p_max_latitude: parameters.north,
-    p_max_longitude: parameters.east,
+    p_keywords: parameters.keywords,
+    p_min_latitude: box?.south,
+    p_min_longitude: box?.west,
+    p_max_latitude: box?.north,
+    p_max_longitude: box?.east,
+    p_page_no: parameters.page,
+    p_entries_per_page: parameters.per_page,
   };
 
   const result = await fetchApiResponse<GeofenceBoxFeaturesAPIResponse>(
@@ -156,12 +173,20 @@ async function getListOfGeofencesInBox(
     return createErrorResponse('Invalid response format from geofence query', 500);
   }
 
-  return result.data.features as GeofenceFeature[];
+  return { geofences: result.data.features, ...(result.page && { page: result.page }) };
 }
 
+/**
+ * Finds the geofences near a point, optionally only those tagged with given keywords.
+ *
+ * @param {ProximityGeofencesParameters} parameters - Reference point, distance and limit
+ * @param {string[]} [keywords] - Only geofences with one of these keywords
+ * @returns {Promise<GeofenceProximityAreas[] | ErrorResponse>} The nearby geofences with their distance, or an error
+ * @internal
+ */
 async function getProximityAreas(
-  geofence_ids: string[],
-  parameters: ProximityGeofencesParameters
+  parameters: ProximityGeofencesParameters,
+  keywords?: string[]
 ): Promise<GeofenceProximityAreas[] | ErrorResponse> {
   const coordinates: Coordinates | ErrorResponse = await getCoordinateLocation(parameters.reference_point);
 
@@ -171,9 +196,9 @@ async function getProximityAreas(
 
   const payload = {
     p_location: coordinates,
-    p_geofence_ids: geofence_ids,
     p_distance_tolerance_m: parameters.distance,
     p_limit_count: parameters.limit,
+    p_keywords: keywords,
   };
 
   const result = await fetchApiResponse<GeofenceProximityAreas[]>(API_ENDPOINTS.GEOFENCE.GET_PROXIMITY_AREAS, payload);
@@ -186,37 +211,90 @@ async function getProximityAreas(
     return createErrorResponse('Invalid response format from proximity geofence query', 500);
   }
 
-  return result as GeofenceProximityAreas[];
-}
-
-export async function getGeofenceAreas(
-  parameters: GetGeofencesParameters
-): Promise<GeofenceFeature[] | GeofenceProximityAreas[] | ErrorResponse> {
-  if (parameters.proximity_area) return getProximityAreas(parameters.geofence_ids, parameters.proximity_area);
-
-  if (parameters.box_limited) return getListOfGeofencesInBox(parameters.geofence_ids, parameters.box_limited);
-
-  return getGeofenceAreasByIds(parameters.geofence_ids);
+  return result;
 }
 
 /**
- * Updates an existing geofence with new properties
+ * Reads geofences: by ID, by keywords, inside a bounding box or near a point.
  *
- * Modifies one or more properties of an existing geofence. All fields except
- * geofence_id are optional - only provided fields will be updated.
+ * The keyword, box and proximity searches of the API take no ID list, so when
+ * `geofence_ids` comes with one of them the result is narrowed to those IDs here.
  *
- * @param {UpdateGeofenceParameters} parameters - Geofence ID and fields to update (name, geometry, description, tags, metadata)
- * @returns {Promise<string | ErrorResponse>} Updated geofence object or error details
+ * @param {GetGeofencesParameters} parameters - The filters of the read
+ * @returns {Promise<GeofenceSearchResult | ErrorResponse>} The geofences, with the paging of a keyword or box search
+ */
+export async function searchGeofences(
+  parameters: GetGeofencesParameters
+): Promise<GeofenceSearchResult | ErrorResponse> {
+  const ids = parameters.geofence_ids;
+  const inIds = <T extends { id: string }>(list: T[]): T[] => (ids ? list.filter((g) => ids.includes(g.id)) : list);
+
+  if (parameters.proximity_area) {
+    const nearby = await getProximityAreas(parameters.proximity_area, parameters.keywords);
+    return isErrorResponse(nearby) ? nearby : { geofences: inIds(nearby) };
+  }
+
+  if (parameters.box_limited || parameters.keywords) {
+    const found = await searchGeofencesByKeywords(parameters);
+    return isErrorResponse(found) ? found : { ...found, geofences: inIds(found.geofences) };
+  }
+
+  // The input schema guarantees one of the four filters, so here it is the ID list.
+  const byId = await getGeofenceAreasByIds(ids ?? []);
+  return isErrorResponse(byId) ? byId : { geofences: byId };
+}
+
+/**
+ * Reads geofences (see {@link searchGeofences}) and returns only the list.
+ *
+ * @param {GetGeofencesParameters} parameters - The filters of the read
+ * @returns {Promise<GeofenceFeature[] | GeofenceProximityAreas[] | ErrorResponse>} The geofences or an error
+ */
+export async function getGeofenceAreas(
+  parameters: GetGeofencesParameters
+): Promise<GeofenceFeature[] | GeofenceProximityAreas[] | ErrorResponse> {
+  const result = await searchGeofences(parameters);
+  return isErrorResponse(result) ? result : result.geofences;
+}
+
+/**
+ * Updates an existing geofence: its name, keywords, properties and/or geometry.
+ *
+ * Only the fields given are changed. A new geometry needs both `geojson_type` and
+ * `geojson_area`.
+ *
+ * @param {UpdateGeofenceParameters} parameters - Geofence ID and the fields to change
+ * @returns {Promise<string | ErrorResponse>} The ID of the updated geofence, or error details
  */
 export async function updateGeofence(parameters: UpdateGeofenceParameters): Promise<string | ErrorResponse> {
+  const { geojson_type: type, geojson_area: area } = parameters;
+  if (Boolean(type) !== Boolean(area)) {
+    return createErrorResponse('To change the geometry, give both geojson_type and geojson_area.', 400);
+  }
+
+  let geometry = {};
+  if (type && area) {
+    const coordinates = await resolveGeofenceCoordinates(area);
+    if (isErrorResponse(coordinates)) return coordinates;
+    geometry = { p_type: type, p_geojson: { type, coordinates: [coordinates] } };
+  }
+
   const payload = {
     p_id: parameters.geofence_id,
     p_name: parameters.name,
     p_keywords: parameters.keywords,
+    p_properties: parameters.properties,
+    ...geometry,
   };
 
-  const result = await fetchApiResponse<{ id: string; error: string }>(API_ENDPOINTS.GEOFENCE.UPDATE_AREA, payload);
+  const result = await fetchApiResponse<{ id: string; error: string }>(
+    API_ENDPOINTS.GEOFENCE.UPDATE_AREA,
+    payload,
+    undefined,
+    'PUT'
+  );
 
+  // Also catches an answer of { id, error: "<reason>" }: a non-empty `error` is an error response.
   if (isErrorResponse(result)) {
     return wrapError(`Failed to update geofence ${parameters.geofence_id || 'unknown'}`, result);
   }
@@ -224,29 +302,48 @@ export async function updateGeofence(parameters: UpdateGeofenceParameters): Prom
 }
 
 /**
- * Deletes geofences by IDs
+ * Deletes geofences by IDs and/or by keywords
  *
  * Permanently removes geofences from the system. This action cannot be undone.
  * Alerts or monitors associated with these geofences will also be removed.
  *
- * @param {DeleteGeofenceParameters} parameters - Geofence IDs to delete
- * @returns {Promise<{ success: boolean; message: string } | ErrorResponse>} Confirmation message or error details
+ * @param {DeleteGeofenceParameters} parameters - Geofence IDs and/or keywords to delete by
+ * @returns {Promise<{ success: boolean; message: string; deleted: string[] } | ErrorResponse>} The deleted IDs or error details
  */
 export async function deleteGeofence(
   parameters: DeleteGeofenceParameters
-): Promise<{ success: boolean; message: string } | ErrorResponse> {
+): Promise<{ success: boolean; message: string; deleted: string[] } | ErrorResponse> {
   const payload = {
-    geofence_ids: parameters.geofence_ids,
+    p_ids: parameters.geofence_ids,
+    p_keywords: parameters.keywords,
   };
 
-  const result = await fetchApiResponse(API_ENDPOINTS.GEOFENCE.DELETE_AREAS, payload);
+  const result = await fetchApiResponse<{ deleted?: string[] }>(
+    API_ENDPOINTS.GEOFENCE.DELETE_AREAS,
+    payload,
+    undefined,
+    'DELETE'
+  );
   if (isErrorResponse(result)) {
+    // The API's 404 does not say what was missing: name what was asked for.
+    if (result.status_code === 404) {
+      const asked = [
+        parameters.geofence_ids?.length ? `the ID(s): ${parameters.geofence_ids.join(', ')}` : '',
+        parameters.keywords?.length ? `the keyword(s): ${parameters.keywords.join(', ')}` : '',
+      ].filter(Boolean);
+      return createErrorResponse(`No geofence found with ${asked.join(' and ')}; nothing was deleted`, 404);
+    }
     return wrapError('Failed to delete geofences', result);
   }
 
+  const deleted = Array.isArray(result.deleted) ? result.deleted : [];
   return {
     success: true,
-    message: 'Geofences deleted successfully',
+    message:
+      deleted.length > 0
+        ? `Deleted ${deleted.length} geofence(s): ${deleted.join(', ')}`
+        : 'Geofences deleted successfully',
+    deleted,
   };
 }
 
@@ -287,8 +384,10 @@ export async function checkPointsInGeofences(
 
   const checkedGeofences: CheckPointResponse[] = result.checked_geofences ?? [];
 
+  // The API answers with an empty list when none of the IDs exists: the caller's mistake,
+  // not a server fault.
   if (checkedGeofences.length === 0) {
-    return createErrorResponse('Invalid response format from geofence point check', 500);
+    return createErrorResponse(`No geofence found with the ID(s): ${parameters.geofence_ids.join(', ')}`, 404);
   }
 
   return checkedGeofences;

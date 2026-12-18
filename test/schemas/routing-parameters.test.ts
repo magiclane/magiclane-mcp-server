@@ -169,4 +169,17 @@ describe('Routing Parameters Schema', () => {
       expect(result.data.intermediate_waypoints[1].waypoint.location?.poi_categories).toHaveLength(1);
     }
   });
+
+  it('accepts the three route formats and leaves route_format unset by default', () => {
+    const base = {
+      origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
+      destination: { coordinates: { longitude: 2.337, latitude: 48.861 } },
+    };
+
+    expect(RoutingParametersSchema.parse(base)).not.toHaveProperty('route_format');
+    for (const route_format of ['instructions', 'points', 'polyline']) {
+      expect(RoutingParametersSchema.safeParse({ ...base, route_format }).success).toBe(true);
+    }
+    expect(RoutingParametersSchema.safeParse({ ...base, route_format: 'geojson' }).success).toBe(false);
+  });
 });

@@ -1,6 +1,6 @@
 import { getLocation, getSearchContent } from './search.js';
 import { getRoutingApiResponse, buildRouteInstructionsSummary } from './routing.js';
-import { sanitizeRoutingType } from '../utils/routing-type.js';
+import { isochroneRoutingType, sanitizeRoutingType } from '../utils/routing-type.js';
 import { getIsochroneContent } from './isochrone.js';
 import { getRoundTripApiResponse } from './round-trip.js';
 import { getReverseGeocodeContent } from './reverse-geocode.js';
@@ -10,15 +10,10 @@ import type {
   GeofenceFeature,
   GeofenceProximityAreas,
 } from '../schemas/geofence-parameters.js';
-import { GetGeofencesParametersSchema } from '../schemas/geofence-parameters.js';
-import type { RoutingParameters, RoutingResult } from '../schemas/routing-parameters.js';
-import { RoutingParametersSchema } from '../schemas/routing-parameters.js';
-import type { IsochroneParameters, IsochroneResponse } from '../schemas/isochrone-parameters.js';
-import { IsochroneParametersSchema } from '../schemas/isochrone-parameters.js';
+import type { RoutingParameters, RoutingResponse, RoutingResult } from '../schemas/routing-parameters.js';
+import type { IsochroneParameters, IsochroneResponse, IsochroneResults } from '../schemas/isochrone-parameters.js';
 import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
-import { RoundTripParametersSchema } from '../schemas/round-trip-parameters.js';
 import type { SearchParameters } from '../schemas/search-parameters.js';
-import { SearchParametersSchema } from '../schemas/search-parameters.js';
 import { createErrorResponse } from '../utils/requests.js';
 import type {
   InteractiveMapParameters,
@@ -26,9 +21,8 @@ import type {
   PathDisplayParameters,
   OverlayParameters,
 } from '../schemas/interactive-map-parameters.js';
-import { LocationDisplayParametersSchema, PathDisplayParametersSchema } from '../schemas/interactive-map-parameters.js';
-import type { ZodTypeAny } from 'zod';
-import type { InteractiveMapOverlayData } from '../apps/interactive-map-html.js';
+import { OVERLAY_PARAMETER_SCHEMAS } from '../schemas/interactive-map-parameters.js';
+import type { InteractiveMapOverlayData, RouteOverlay } from '../apps/interactive-map-html.js';
 import type { ErrorResponse } from '../types/index.js';
 import { isErrorResponse } from '../types/index.js';
 import type { WaypointResponse } from '../schemas/waypoints-parameters.js';
@@ -57,7 +51,7 @@ const formatWaypointLabel = (wp: WaypointResponse): string => {
   }
   if (wp.description) parts.push(wp.description);
   if (wp.address) {
-    const addrParts = [wp.address.street_name, wp.address.city, wp.address.country].filter(Boolean);
+    const addrParts = [wp.address['street name'], wp.address.city, wp.address.country].filter(Boolean);
     if (addrParts.length > 0) parts.push(addrParts.join(', '));
   }
   return parts.join(' · ');
@@ -72,7 +66,7 @@ const shortWaypointName = (wp: WaypointResponse): string => {
   if (wp.address) {
     const cityCountry = [wp.address.city, wp.address.country].filter(Boolean);
     if (cityCountry.length > 0) return cityCountry.join(', ');
-    if (wp.address.street_name) return wp.address.street_name;
+    if (wp.address['street name']) return wp.address['street name'];
   }
   if (Array.isArray(wp.coordinates) && wp.coordinates.length >= 2) {
     return `${wp.coordinates[1].toFixed(4)}, ${wp.coordinates[0].toFixed(4)}`;
@@ -108,9 +102,23 @@ const formatDistance = (m: number): string => (m >= 1000 ? `${(m / 1000).toFixed
 
 /** Formats a duration in seconds to a human-readable string. */
 const formatDuration = (s: number): string => {
+  if (s < 60) return `${Math.round(s)} s`;
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   return h > 0 ? `${h}h ${m}min` : `${m} min`;
+};
+
+/** Formats an energy in watt-hours to a human-readable string. */
+const formatEnergy = (wh: number): string => (wh >= 1000 ? `${(wh / 1000).toFixed(1)} kWh` : `${Math.round(wh)} Wh`);
+
+/**
+ * Formats the range of an isochrone in the unit of its route type: an amount of
+ * travel time ("fastest"/"scenic"), distance ("shortest") or battery energy ("economic").
+ */
+const formatIsochroneRange = (range: number, type: IsochroneParameters['type']): string => {
+  if (type === 'shortest') return formatDistance(range);
+  if (type === 'economic') return formatEnergy(range);
+  return formatDuration(range);
 };
 
 /**
@@ -125,7 +133,7 @@ const formatSearchResultDetails = (wp: WaypointResponse): string => {
 
   let locationText = '';
   if (wp.address) {
-    const street = [wp.address.street_number, wp.address.street_name].filter(Boolean).join(' ');
+    const street = [wp.address['street number'], wp.address['street name']].filter(Boolean).join(' ');
     locationText = [street, wp.address.city, wp.address.country].filter(Boolean).join(', ');
   }
   if (!locationText && Array.isArray(wp.coordinates) && wp.coordinates.length >= 2) {
@@ -220,12 +228,13 @@ const toRouteOverlay = (
  * Resolves overlay data for the interactive map.
  *
  * `overlayParameters` is an array of `{ display_type, parameters }` entries: a
- * single entry renders one overlay (legacy shape with `routeCoordinates` /
- * `isochroneCoordinates`), while multiple entries are each resolved on their own
- * and merged into the multi-overlay arrays (`routes` / `isochrones` / `markers`),
- * drawing them all on the same map. Entries may mix display types (e.g. a route
- * plus an isochrone), and when several routes are drawn each is given a distinct
- * color from a predefined palette.
+ * single entry renders one overlay (the single-overlay shape with `routeCoordinates` /
+ * `isochroneCoordinates`; a route with alternatives or an isochrone with several
+ * ranges also fills `routes` / `isochrones`), while multiple entries are each resolved
+ * on their own and merged into the multi-overlay arrays (`routes` / `isochrones` /
+ * `geofences` / `markers`), drawing them all on the same map. Entries may mix display
+ * types (e.g. a route plus an isochrone), and every drawn shape, the alternatives of a
+ * route included, is given a distinct color from a predefined palette.
  *
  * A non-array `overlayParameters` value is tolerated and treated as a single entry.
  */
@@ -240,23 +249,6 @@ export async function resolveOverlayData(
   if (items.length === 1) return resolveSingleOverlay(items[0].display_type, items[0].parameters, zoom);
   return resolveMultiOverlay(items, zoom);
 }
-
-/**
- * The schema each `display_type` expects its `parameters` to satisfy. The tool-level
- * union validates that `parameters` matches SOME overlay schema, but not that it
- * matches the one named by `display_type` - so a mismatched pair (e.g. routing-shaped
- * parameters under display_type "isochrone") would otherwise reach the service casts
- * and crash on undefined fields deep inside a branch.
- */
-const OVERLAY_PARAMETER_SCHEMAS: Record<OverlayParameters['display_type'], ZodTypeAny> = {
-  location: LocationDisplayParametersSchema,
-  routing: RoutingParametersSchema,
-  isochrone: IsochroneParametersSchema,
-  round_trip: RoundTripParametersSchema,
-  search_results: SearchParametersSchema,
-  geofence: GetGeofencesParametersSchema,
-  path: PathDisplayParametersSchema,
-};
 
 /**
  * Resolves a single overlay by calling the appropriate service based on display_type.
@@ -282,10 +274,13 @@ async function resolveSingleOverlay(
         400
       );
     }
+    // The tool-level union keeps the first branch that accepts the input, which is not always
+    // this display type's: use the parameters as this schema reads them.
+    parameters = parsed.data;
   }
 
   switch (display_type) {
-    case InteractiveMapDisplayType.Enum.location: {
+    case InteractiveMapDisplayType.enum.location: {
       const params = parameters as LocationDisplayParameters;
       const center: WaypointResponse | ErrorResponse = await getLocation(params.referenceLocation);
       if (isErrorResponse(center)) return center;
@@ -296,7 +291,7 @@ async function resolveSingleOverlay(
       return { center: enrichedCenter.coordinates, zoom, markers, displayLabel: formatWaypointLabel(enrichedCenter) };
     }
 
-    case InteractiveMapDisplayType.Enum.routing: {
+    case InteractiveMapDisplayType.enum.routing: {
       const routingResponse: RoutingResult | ErrorResponse = await getRoutingApiResponse(
         parameters as RoutingParameters
       );
@@ -332,28 +327,68 @@ async function resolveSingleOverlay(
         routeLabel
       );
       if (isErrorResponse(overlay)) return overlay;
+      const routeInfo = [
+        `Transport:  ${routingParams.transport}`,
+        `Type:       ${sanitizeRoutingType(routingParams.type, routingParams.transport, routingParams.vehicle?.profile)}`,
+        `Distance:   ${formatDistance(routingResponse.route.distance)}`,
+        `Duration:   ${formatDuration(routingResponse.route.time)}`,
+        // The Routing API computes alternatives only for a route without stops.
+        ...(routingParams.number_of_routes > 1 && !routingResponse.alternatives?.length
+          ? [
+              `Alternatives: none${
+                routingParams.intermediate_waypoints.length > 0 ? ' (not computed for a route with stops)' : ' found'
+              }`,
+            ]
+          : []),
+      ].join('\n');
+      // The alternatives asked for with `number_of_routes`, drawn under the main route in their own colors. An
+      // alternative without geometry is left out of the map; `details` still lists it.
+      const alternatives: RouteOverlay[] = (routingResponse.alternatives ?? [])
+        .map((alternative, i) => ({
+          coordinates: toCoordPairs(alternative.points?.coordinates ?? []),
+          // The main route keeps the first palette color; each alternative takes the next one.
+          color: OVERLAY_PALETTE[(i + 1) % OVERLAY_PALETTE.length],
+          label: `Alternative ${i + 1}`,
+          info: [
+            `Distance:   ${formatDistance(alternative.distance)}`,
+            `Duration:   ${formatDuration(alternative.time)}`,
+          ].join('\n'),
+          alternative: true,
+        }))
+        .filter((alternative) => alternative.coordinates.length > 0);
       return {
         ...overlay,
-        routeInfo: [
-          `Transport:  ${routingParams.transport}`,
-          `Type:       ${sanitizeRoutingType(routingParams.type, routingParams.transport, routingParams.vehicle?.profile)}`,
-          `Distance:   ${formatDistance(routingResponse.route.distance)}`,
-          `Duration:   ${formatDuration(routingResponse.route.time)}`,
-        ].join('\n'),
-        details: buildRouteInstructionsSummary(routingResponse.route, enrichedWaypoints),
+        ...(alternatives.length > 0 && {
+          routes: [
+            { coordinates: overlay.routeCoordinates as number[][], label: routeLabel, info: routeInfo },
+            ...alternatives,
+          ],
+        }),
+        routeInfo,
+        details: buildRouteInstructionsSummary(
+          routingResponse.route,
+          enrichedWaypoints,
+          routingResponse.alternatives,
+          undefined,
+          routingParams.route_format
+        ),
       };
     }
 
-    case InteractiveMapDisplayType.Enum.isochrone: {
+    case InteractiveMapDisplayType.enum.isochrone: {
       const isoParams = parameters as IsochroneParameters;
       // The isochrone computation and the departure lookup are independent - run them concurrently.
-      const [isoResult, departure]: [IsochroneResponse | ErrorResponse, WaypointResponse | ErrorResponse] =
+      const [isoResult, departure]: [IsochroneResults | ErrorResponse, WaypointResponse | ErrorResponse] =
         await Promise.all([getIsochroneContent(isoParams), getLocation(isoParams.departure)]);
       if (isErrorResponse(isoResult)) return isoResult;
-      if (!isoResult.points?.coordinates || isoResult.points.coordinates.length === 0) {
+      // Largest range first, so each smaller area is drawn on top of the larger ones.
+      const drawable = isoResult.isochrones
+        .filter((iso: IsochroneResponse) => (iso.points?.coordinates?.length ?? 0) > 0)
+        .sort((a, b) => b.distance - a.distance);
+      if (drawable.length === 0) {
         return createErrorResponse('Isochrone geometry is not available.', 502);
       }
-      const isoCoords = toCoordPairs(isoResult.points.coordinates);
+      const isoCoords = toCoordPairs(drawable[0].points.coordinates);
       const enrichedDeparture = !isErrorResponse(departure) ? await enrichWaypointIfCoordsOnly(departure) : departure;
       const markers: InteractiveMapOverlayData['markers'] = isErrorResponse(enrichedDeparture)
         ? []
@@ -367,24 +402,39 @@ async function resolveSingleOverlay(
       // isoCoords is guaranteed non-empty by the geometry guard above.
       const center = !isErrorResponse(enrichedDeparture) ? enrichedDeparture.coordinates : isoCoords[0];
       const isoDepartureName = !isErrorResponse(enrichedDeparture) ? shortWaypointName(enrichedDeparture) : '';
+      const isoType = isochroneRoutingType(isoParams);
+      // Ranges in the order they were requested (the API keeps that order).
+      const ranges = isoResult.isochrones.map((iso) => formatIsochroneRange(iso.distance, isoType));
       const routeInfo = [
         `Transport:  ${isoParams.transport}`,
-        `Type:       ${sanitizeRoutingType(isoParams.type, isoParams.transport, isoParams.vehicle?.profile)}`,
-        `Distance:   ${formatDistance(isoResult.distance)}`,
-        `Duration:   ${formatDuration(isoResult.time)}`,
+        `Type:       ${isoType}`,
+        `${ranges.length > 1 ? 'Ranges:     ' : 'Range:      '}${ranges.join(', ')}`,
+        ...(isoResult.note ? [`Note:       ${isoResult.note}`] : []),
       ].join('\n');
+      const displayLabel = isoDepartureName ? `Isochrone ${isoDepartureName}` : 'Isochrone';
+      // One area keeps the single-overlay field; several are drawn as separate, colored areas.
+      const shapes: Pick<InteractiveMapOverlayData, 'isochroneCoordinates' | 'isochrones'> =
+        drawable.length === 1
+          ? { isochroneCoordinates: isoCoords }
+          : {
+              isochrones: drawable.map((iso, i) => ({
+                coordinates: toCoordPairs(iso.points.coordinates),
+                color: OVERLAY_PALETTE[i % OVERLAY_PALETTE.length],
+                label: `${displayLabel}: ${formatIsochroneRange(iso.distance, isoType)}`,
+              })),
+            };
       return {
         center,
         zoom: 10,
-        isochroneCoordinates: isoCoords,
+        ...shapes,
         markers,
-        displayLabel: isoDepartureName ? `Isochrone ${isoDepartureName}` : 'Isochrone',
+        displayLabel,
         routeInfo,
         details: isoResult,
       };
     }
 
-    case InteractiveMapDisplayType.Enum.round_trip: {
+    case InteractiveMapDisplayType.enum.round_trip: {
       const routingResponse: RoutingResult | ErrorResponse = await getRoundTripApiResponse(
         parameters as RoundTripParameters
       );
@@ -411,7 +461,7 @@ async function resolveSingleOverlay(
       };
     }
 
-    case InteractiveMapDisplayType.Enum.search_results: {
+    case InteractiveMapDisplayType.enum.search_results: {
       const results: WaypointResponse[] | ErrorResponse = await getSearchContent(parameters as SearchParameters);
       if (isErrorResponse(results)) return results;
       const markers = results.map((wp) => ({
@@ -423,7 +473,7 @@ async function resolveSingleOverlay(
       return { center: results[0]?.coordinates ?? [0, 0], zoom, markers, displayLabel: `${results.length} result(s)` };
     }
 
-    case InteractiveMapDisplayType.Enum.geofence: {
+    case InteractiveMapDisplayType.enum.geofence: {
       const geoResult = await getGeofenceAreas(parameters as GetGeofencesParameters);
       if (isErrorResponse(geoResult)) return geoResult;
       // Only GeofenceFeature entries carry geometry; proximity results do not.
@@ -455,7 +505,7 @@ async function resolveSingleOverlay(
       };
     }
 
-    case InteractiveMapDisplayType.Enum.path: {
+    case InteractiveMapDisplayType.enum.path: {
       const params = parameters as PathDisplayParameters;
       // Raw, user-supplied polyline: draw the coordinates as-is (no routing/API call).
       // Reuses the route-line pipeline via `routeCoordinates`, so it auto-fits to the
@@ -552,6 +602,8 @@ async function resolveMultiOverlay(
   const markers: NonNullable<InteractiveMapOverlayData['markers']> = [];
   const infos: string[] = [];
   const allCoords: [number, number][] = [];
+  const details: (RoutingResponse | IsochroneResults)[] = [];
+  const skipped: string[] = [];
   let resolvedCount = 0;
 
   // Every drawn shape (route line, isochrone polygon, geofence polygon) gets its own
@@ -560,8 +612,14 @@ async function resolveMultiOverlay(
   const nextColor = (): string => OVERLAY_PALETTE[colorIndex++ % OVERLAY_PALETTE.length];
 
   resolved.forEach((sub, i) => {
-    if (isErrorResponse(sub)) return;
+    if (isErrorResponse(sub)) {
+      // Reported in the result, so the user hears which overlay is missing and why.
+      skipped.push(`Overlay ${i + 1} (${items[i].display_type}): ${sub.error}`);
+      return;
+    }
     resolvedCount += 1;
+    // A single overlay carries at most one details object (the array form is this merge's own).
+    if (sub.details) details.push(sub.details as RoutingResponse | IsochroneResults);
     // `||` (not `??`) so an empty-string label also falls back to a numbered one.
     const label = sub.displayLabel || `Overlay ${i + 1}`;
     // Markers inherit the color of their entry's first shape (so a route's pins match
@@ -573,6 +631,13 @@ async function resolveMultiOverlay(
       entryColor = entryColor ?? color;
       routes.push({ coordinates: sub.routeCoordinates, color, label, info: sub.routeInfo });
       sub.routeCoordinates.forEach((c) => allCoords.push([c[0], c[1]]));
+      // Each alternative gets its own color; its label names the route it belongs to.
+      sub.routes
+        ?.filter((route) => route.alternative)
+        .forEach((route) => {
+          routes.push({ ...route, color: nextColor(), label: `${label} - ${route.label}` });
+          route.coordinates.forEach((c) => allCoords.push([c[0], c[1]]));
+        });
     }
     if (sub.isochroneCoordinates && sub.isochroneCoordinates.length > 0) {
       const color = nextColor();
@@ -580,6 +645,14 @@ async function resolveMultiOverlay(
       isochrones.push({ coordinates: sub.isochroneCoordinates, color, label, info: sub.routeInfo });
       sub.isochroneCoordinates.forEach((c) => allCoords.push([c[0], c[1]]));
     }
+    // An isochrone entry with several ranges: one area per range, each in its own color.
+    // The entry's summary is attached to its first (largest) area only, so it is listed once.
+    sub.isochrones?.forEach((iso, k) => {
+      const color = nextColor();
+      entryColor = entryColor ?? color;
+      isochrones.push({ ...iso, color, ...(k === 0 && { info: sub.routeInfo }) });
+      iso.coordinates.forEach((c) => allCoords.push([c[0], c[1]]));
+    });
     if (sub.geofences && sub.geofences.length > 0) {
       sub.geofences.forEach((g) => {
         const color = nextColor();
@@ -602,11 +675,18 @@ async function resolveMultiOverlay(
   });
 
   if (resolvedCount === 0) {
-    return createErrorResponse('None of the map overlays could be resolved.', 502);
+    return createErrorResponse(`None of the map overlays could be resolved. ${skipped.join('; ')}`, 502);
   }
 
   const summary: string[] = [];
-  if (routes.length > 0) summary.push(`${routes.length} route${routes.length > 1 ? 's' : ''}`);
+  const mainRoutes = routes.filter((route) => !route.alternative).length;
+  const alternativeRoutes = routes.length - mainRoutes;
+  if (mainRoutes > 0) {
+    summary.push(
+      `${mainRoutes} route${mainRoutes > 1 ? 's' : ''}` +
+        (alternativeRoutes > 0 ? ` (+${alternativeRoutes} alternative${alternativeRoutes > 1 ? 's' : ''})` : '')
+    );
+  }
   if (isochrones.length > 0) summary.push(`${isochrones.length} isochrone${isochrones.length > 1 ? 's' : ''}`);
   if (geofences.length > 0) summary.push(`${geofences.length} geofence${geofences.length > 1 ? 's' : ''}`);
   if (markers.length > 0) summary.push(`${markers.length} marker${markers.length > 1 ? 's' : ''}`);
@@ -620,5 +700,7 @@ async function resolveMultiOverlay(
     markers,
     displayLabel: summary.length > 0 ? summary.join(', ') : 'Map overlays',
     routeInfo: infos.length > 0 ? infos.join('\n\n') : undefined,
+    ...(details.length > 0 && { details }),
+    ...(skipped.length > 0 && { skipped }),
   };
 }

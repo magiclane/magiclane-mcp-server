@@ -1,6 +1,6 @@
 # Claude Desktop Setup Guide
 
-This guide will guide you through configuring the Magic Lane MCP Server with Claude Desktop for seamless geospatial intelligence integration.
+This guide walks you through configuring the Magic Lane MCP Server with Claude Desktop for seamless geospatial intelligence integration.
 
 ![Magic Lane MCP Server Demo via Claude Desktop app](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/examples/claude-demo.gif?raw=true)
 
@@ -9,7 +9,8 @@ This guide will guide you through configuring the Magic Lane MCP Server with Cla
 Before starting, ensure you have:
 
 - [Claude Desktop](https://claude.ai/download) installed
-- Magic Lane MCP Server built locally or access to npm package
+- Node.js 22.12+ (not needed for the Docker option)
+- Magic Lane MCP Server built locally, or access to the npm package
 - Valid Magic Lane API key from [developer.magiclane.com](https://developer.magiclane.com/api/dashboard)
 
 ## Building MCP Server Locally
@@ -19,7 +20,8 @@ Before starting, ensure you have:
 From the repository root, build the MCP server:
 
 ```bash
-# Build the MCP server
+# Install the dependencies and build the MCP server
+npm install
 npm run build
 
 # Note your absolute path to node, you will need it for MCP config
@@ -88,7 +90,7 @@ Open the configuration file and add the Magic Lane MCP Server configuration:
   "mcpServers": {
     "MagicLaneServer": {
       "command": "node",
-      "args": ["/absolute/path/to/magiclane-mcp/dist/map-server.esm.js"],
+      "args": ["/absolute/path/to/magiclane-mcp-server/dist/map-server.esm.js"],
       "env": {
         "MAGICLANE_API_KEY": "your_api_key"
       }
@@ -120,18 +122,34 @@ Open the configuration file and add the Magic Lane MCP Server configuration:
   "mcpServers": {
     "MagicLaneServer": {
       "command": "docker",
-      "args": ["run", "--rm", "-i", "-e", "MAGICLANE_API_KEY=your_api_key", "magiclane-mcp-server:latest"]
+      "args": ["run", "--rm", "-i", "-e", "MAGICLANE_API_KEY", "magiclane-mcp-server:latest"],
+      "env": {
+        "MAGICLANE_API_KEY": "your_api_key"
+      }
     }
   }
 }
 ```
 
+`-e MAGICLANE_API_KEY` passes the variable from `env` into the container, so the key is not part of the command line.
+
+#### Optional settings
+
+Further variables can be added to `env` (with Docker, also as `"-e", "NAME"` in `args`):
+
+| Variable                   | Default | Purpose                                                                                         |
+| -------------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `HTTP_TIMEOUT_SECONDS`     | `30`    | Timeout for one request to the Magic Lane API, in seconds.                                      |
+| `VERBOSE`                  | `false` | `true` prints info and debug logs to the server's log. Errors are always logged.                |
+| `MAGICLANE_MAP_EXPORT`     | `true`  | `false` stops the server from saving a standalone HTML copy of every interactive map.           |
+| `MAGICLANE_MAP_EXPORT_DIR` | -       | Folder for those copies. Unset: a private `magiclane-maps` folder in your temp or cache folder. |
+
 ### 3. Verify Configuration
 
 1. **Replace API Key**: Update `your_api_key` with your actual Magic Lane API key
-2. **Update Path**: For Option A, use the full absolute path to your built `map-server.esm.js` file
+2. **Update Path**: For Option A, use the full absolute path to your built `map-server.esm.js` file (on Windows with forward slashes or doubled backslashes)
 3. **Save File**: Save the configuration file
-4. **Restart Claude Desktop**: Close and reopen Claude Desktop application
+4. **Restart Claude Desktop**: Quit Claude Desktop completely (also from the system tray or menu bar) and open it again
 
 ### 4. Test Integration
 
@@ -147,11 +165,21 @@ Once Claude Desktop restarts, test the integration:
 
 When properly configured, you should see:
 
-- **Tool availability**: Claude will have access to Magic Lane geospatial tools
+- **Tool availability**: Claude has the ten Magic Lane tools: `location_search`, `route_planner`, `round_trip`, `isochrone`, `distance_matrix`, `reverse_geocode`, `geofence_manager`, `weather`, `static_map_render` and `interactive_map`
 - **Location searches**: Accurate location and POI discovery
 - **Route planning**: Optimized routing with multiple transport modes
 - **Round-trip routes**: Circular routes that start and end at the same location
-- **Isochrone analysis**: Reachability maps showing areas accessible within specified time or distance ranges
+- **Isochrone analysis**: Reachability maps showing areas accessible within specified time, distance or battery-energy ranges
+- **Distance matrix**: Road distances and travel times between every pair of up to 25 locations
 - **Reverse geocoding**: Conversion of coordinates to detailed address information
-- **Map visualization**: Generate an interactive html box or PNG/JPEG/WebP images of routes, isochrones and static maps
+- **Geofences**: Create, find, update and delete geographic boundaries, and check whether points fall inside them
+- **Weather**: Current weather, hourly and daily forecasts, and the weather along a route
+- **Map visualization**: An interactive map inside the conversation, or PNG/JPEG/WebP images of routes, isochrones and static maps
 - **Error handling**: Meaningful error messages with HTTP status codes if API issues occur
+
+## Notes
+
+- The interactive map, every downloaded map and every saved copy contain your API key (the map loads its tiles with it). Share those files only with people who may use the key; see [Standalone Copies and the API Key](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/README.md#standalone-copies-and-the-api-key).
+- `geofence_manager` changes data on your account. Claude Desktop asks before it runs a tool; keep that confirmation on for this tool.
+- If the server does not appear, open **Settings → Developer**, select the server and read its log: a missing or expired key stops the server at start-up with a message that says so.
+- Other clients: [Grok Build](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/grok-build-setup.md), [VS Code](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/vscode-setup.md), [Antigravity](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/antigravity-setup.md), [Claude Code and others](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/other-clients-setup.md).

@@ -8,3 +8,6 @@ eslint-report.json
 *.gif
 *.jpg
 *.jpeg
+
+# Saved output of the interactive_map tool, kept as the tool writes it
+docs/examples/*.html

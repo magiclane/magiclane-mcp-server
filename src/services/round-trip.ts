@@ -5,10 +5,11 @@
 
 import type { RoundTripParameters } from '../schemas/round-trip-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
-import { sanitizeRoutingType } from '../utils/routing-type.js';
+import { routingTypeNote, sanitizeRoutingType } from '../utils/routing-type.js';
+import { buildVehiclePayload, type VehiclePayload } from '../utils/vehicle-payload.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse, RenderedFrame } from '../types/index.js';
-import { getLocation } from './search.js';
+import { farFromReferenceNote, getLocation } from './search.js';
 import { getRenderedPath } from './static-map-render.js';
 import { buildRouteInstructionsSummary } from './routing.js';
 import { GeometryFormat } from '../types/enums.js';
@@ -26,8 +27,8 @@ import type { Coordinates, WaypointResponse } from '../schemas/waypoints-paramet
  *
  * `profile` is the resolved sub-profile shortcut (top-level `profile`, possibly
  * overridden by `vehicle.profile`). The optional `vehicle` block additionally
- * carries dimensions/weight for truck/lorry and a flattened EV block
- * (`range`, `*_soc`, `charger_overhead`) for electric vehicles.
+ * carries dimensions/weight for truck/lorry. Electric vehicles are not offered for round
+ * trips (the API rejects them), so there is no EV block.
  */
 interface RoundTripPayload {
   transport: string;
@@ -42,23 +43,7 @@ interface RoundTripPayload {
     range: number;
     random: number;
   };
-  vehicle?: {
-    profile?: string;
-    mass?: number;
-    speed?: number;
-    fuel?: string;
-    height?: number;
-    length?: number;
-    width?: number;
-    axle?: number;
-    range?: number;
-    departure_soc?: number;
-    chargerArrival_soc?: number;
-    chargerDeparture_soc?: number;
-    destination_soc?: number;
-    charger_overhead?: number;
-    plate?: string;
-  };
+  vehicle?: VehiclePayload;
 }
 
 /**
@@ -71,7 +56,7 @@ interface RoundTripPayload {
  * Profile resolution: when `parameters.vehicle.profile` is provided it overrides the
  * top-level `parameters.profile`; the resolved value is sent as the top-level
  * `profile` payload field. When `parameters.vehicle` is present, its dimensions,
- * fuel type, and EV block are also flattened onto the `vehicle` payload object
+ * and fuel type are also sent on the `vehicle` payload object
  * (same shape as routing). The `vehicle` block is omitted when `parameters.vehicle`
  * is undefined.
  *
@@ -92,7 +77,7 @@ function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coord
     avoid: parameters.avoid,
     profile: resolvedProfile,
     locale: parameters.locale,
-    geometry: String(GeometryFormat.Enum.lineString),
+    geometry: String(GeometryFormat.enum.lineString),
     departure_time: parameters.departure_time,
     roundtrip: {
       range: parameters.range,
@@ -100,23 +85,7 @@ function buildRoundTripPayload(parameters: RoundTripParameters, waypoints: Coord
     },
     ...(v
       ? {
-          vehicle: {
-            profile: v.profile,
-            mass: v.mass,
-            speed: v.speed,
-            fuel: v.fuel,
-            height: v.height,
-            length: v.length,
-            width: v.width,
-            axle: v.axle,
-            range: v.ev?.range,
-            departure_soc: v.ev?.departure_soc,
-            chargerArrival_soc: v.ev?.chargerArrival_soc,
-            chargerDeparture_soc: v.ev?.chargerDeparture_soc,
-            destination_soc: v.ev?.destination_soc,
-            charger_overhead: v.ev?.charger_overhead,
-            plate: v.plate,
-          },
+          vehicle: buildVehiclePayload(v),
         }
       : {}),
   };
@@ -173,7 +142,47 @@ export async function getRoundTripDetails(
     return routesResult;
   }
 
-  return buildRouteInstructionsSummary(routesResult.route, routesResult.waypoints);
+  const summary = buildRouteInstructionsSummary(routesResult.route, routesResult.waypoints);
+  const notes = roundTripNotes(roundTripParams, summary);
+  return notes.length > 0 ? { ...summary, notes } : summary;
+}
+
+/** A loop this far from the requested range (as a fraction of it) is reported to the caller. */
+const RANGE_TOLERANCE = 0.15;
+
+/**
+ * What the caller should know about a loop, beyond the loop itself: a replaced `type`, and
+ * a length or duration that misses the requested `range`. The API builds loops from the
+ * roads around the start, so the range is a target, not a guarantee.
+ *
+ * @param roundTripParams - The request
+ * @param summary - The loop returned for it (distance in km, time in hours)
+ * @returns Notes in plain words; empty when there is nothing to report
+ */
+function roundTripNotes(roundTripParams: RoundTripParameters, summary: RoutingResponse): string[] {
+  const notes: string[] = [];
+  const profile = roundTripParams.vehicle?.profile ?? roundTripParams.profile;
+  const usedType = sanitizeRoutingType(roundTripParams.type, roundTripParams.transport, profile);
+  const typeNote = routingTypeNote(roundTripParams.type, usedType, roundTripParams.transport);
+  if (typeNote) notes.push(typeNote);
+
+  const farNote = summary.waypoints[0] && farFromReferenceNote('departure', summary.waypoints[0]);
+  if (farNote) notes.push(farNote);
+
+  const byDistance = usedType === 'shortest';
+  const asked = byDistance ? roundTripParams.range / 1000 : roundTripParams.range / 60;
+  const got = byDistance ? summary.distance : summary.time * 60;
+  const difference = (got - asked) / asked;
+  if (Math.abs(difference) > RANGE_TOLERANCE) {
+    const unit = byDistance ? 'km' : 'min';
+    notes.push(
+      `the loop is ${got.toFixed(1)} ${unit}, ${Math.round(Math.abs(difference) * 100)}% ` +
+        `${difference < 0 ? 'shorter' : 'longer'} than the ${asked.toFixed(1)} ${unit} asked for: the range is a ` +
+        'target the API approximates with the roads around the start; another `random_seed` or a slightly ' +
+        'different `range` gives a different loop'
+    );
+  }
+  return notes;
 }
 
 /**

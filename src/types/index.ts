@@ -45,7 +45,7 @@ export function isErrorResponse(response: unknown): response is ErrorResponse {
  * to separately invoke the route/round-trip/isochrone tools just to obtain the
  * numeric details behind the map.
  *
- * @template TInfo - Shape of the structured details (e.g. RoutingResponse, IsochroneResponse)
+ * @template TInfo - Shape of the structured details (e.g. RoutingResponse, IsochroneResults)
  */
 export interface RenderedFrame<TInfo = unknown> {
   /** Rendered map image bytes. */

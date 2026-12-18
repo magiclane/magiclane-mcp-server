@@ -3,12 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { RoutingParametersSchema } from './routing-parameters.js';
-import { IsochroneParametersSchema } from './isochrone-parameters.js';
+import { RoutingParametersSchema, RoutingResponseSchema } from './routing-parameters.js';
+import { IsochroneParametersSchema, IsochroneResultsSchema } from './isochrone-parameters.js';
 import { RoundTripParametersSchema } from './round-trip-parameters.js';
 import { WaypointLocationSchema } from './waypoints-parameters.js';
 import { RenderFormat, RenderType } from '../types/enums.js';
 import { MAP_RENDER_DEFAULTS } from '../config/constants.js';
+import { stripDescriptions } from '../utils/strip-descriptions.js';
 import { z } from 'zod';
 
 /**
@@ -75,7 +76,7 @@ export const SimpleMapParametersSchema = z
     ),
   })
   .refine((data) => (data.corners === undefined) !== (data.around_location === undefined), {
-    message: 'Provide exactly one of `corners` or `around_location`.',
+    error: 'Provide exactly one of `corners` or `around_location`.',
     path: ['corners'],
   });
 
@@ -89,10 +90,12 @@ export const SimpleMapParametersSchema = z
 export const RenderParametersSchema = z.object({
   render_type: RenderType.describe(
     'What to render on the map. Exactly one of: ' +
-      '"routing": a calculated route path between waypoints (use RoutingParametersSchema). ' +
-      '"isochrone": reachability polygon(s) from an origin within time/distance limits (use IsochroneParametersSchema). ' +
-      '"round_trip": a circular loop starting and ending at the same point (use RoundTripParametersSchema). ' +
-      '"map_location": a static basemap centered on an area or fit to a bounding box (use SimpleMapParametersSchema).'
+      '"routing": a calculated route path between waypoints (parameters as for the route_planner tool). ' +
+      '"isochrone": reachability polygon(s) from an origin within time/distance limits ' +
+      '(parameters as for the isochrone tool). ' +
+      '"round_trip": a circular loop starting and ending at the same point (parameters as for the round_trip tool). ' +
+      '"map_location": a static basemap centered on an area or fit to a bounding box ' +
+      '(`around_location` or `corners`).'
   ),
 
   output_format: RenderFormat.default(MAP_RENDER_DEFAULTS.OUTPUT_FORMAT).describe(
@@ -103,12 +106,36 @@ export const RenderParametersSchema = z.object({
   ),
 
   parameters: z
-    .union([RoutingParametersSchema, IsochroneParametersSchema, RoundTripParametersSchema, SimpleMapParametersSchema])
+    // The routing, isochrone and round-trip parameters are those of the standalone tools, whose
+    // definitions already describe each field; repeating the descriptions here would double
+    // what every client loads from tools/list.
+    .union([
+      stripDescriptions(RoutingParametersSchema),
+      stripDescriptions(IsochroneParametersSchema),
+      stripDescriptions(RoundTripParametersSchema),
+      SimpleMapParametersSchema,
+    ])
     .describe(
-      'Parameters for the selected `render_type`. The shape MUST match `render_type`: ' +
-        '"routing": RoutingParametersSchema; "isochrone": IsochroneParametersSchema; ' +
-        '"round_trip": RoundTripParametersSchema; "map_location": SimpleMapParametersSchema.'
+      'Parameters for the selected `render_type`, which they MUST match. For "routing", "isochrone" and ' +
+        '"round_trip" they are exactly the parameters of the route_planner, isochrone and ' +
+        'round_trip tools: see those tools for what each field means. For "map_location": ' +
+        '`around_location` or `corners`.'
     ),
+});
+
+/**
+ * Details behind a rendered map: a route summary (routing, round trip) or a reachable area (isochrone).
+ */
+export const RenderDetailsSchema = z.union([RoutingResponseSchema, IsochroneResultsSchema]);
+
+/**
+ * Structured output of the static_map_render tool. The image itself is an image content block.
+ */
+export const RenderOutputSchema = z.object({
+  render_type: RenderType.describe('What was rendered'),
+  details: RenderDetailsSchema.optional().describe(
+    'Route, round-trip or isochrone details behind the image. Absent for "map_location".'
+  ),
 });
 
 /**
@@ -116,3 +143,4 @@ export const RenderParametersSchema = z.object({
  */
 export type SimpleMapParameters = z.infer<typeof SimpleMapParametersSchema>;
 export type RenderParameters = z.infer<typeof RenderParametersSchema>;
+export type RenderDetails = z.infer<typeof RenderDetailsSchema>;

@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { MapRenderTool } from '../../src/tools/map-render-tool.js';
+import { StaticMapRenderTool } from '../../src/tools/static-map-render-tool.js';
 import * as routing from '../../src/services/routing.js';
 import * as isochrone from '../../src/services/isochrone.js';
 import * as roundTrip from '../../src/services/round-trip.js';
@@ -15,11 +15,11 @@ vi.mock('../../src/services/isochrone.js');
 vi.mock('../../src/services/round-trip.js');
 vi.mock('../../src/services/static-map-render.js');
 
-describe('MapRenderTool', () => {
-  let tool: MapRenderTool;
+describe('StaticMapRenderTool', () => {
+  let tool: StaticMapRenderTool;
 
   beforeEach(() => {
-    tool = new MapRenderTool();
+    tool = new StaticMapRenderTool();
     vi.clearAllMocks();
   });
 
@@ -60,7 +60,7 @@ describe('MapRenderTool', () => {
       expect(result.content[0]).toHaveProperty('data');
       expect(result.content[0]).toHaveProperty('mimeType', 'image/png');
       // The route details are returned alongside the image as a JSON text block,
-      // so no separate route_planner call is needed.
+      // so no separate route call is needed.
       expect(result.content[1].type).toBe('text');
       expect(JSON.parse(result.content[1].text)).toEqual(mockInfo);
     });

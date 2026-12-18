@@ -13,16 +13,42 @@ import {
   UpdateGeofenceParametersSchema,
   DeleteGeofenceParametersSchema,
   CheckPointsInGeofencesSchema,
-  GeofenceToolSchema,
+  GeofenceManagerToolSchema,
+  GeofenceManagerToolOutputSchema,
+  fromRestGeofenceParameters,
 } from '../schemas/geofence-parameters.js';
 import {
   createGeofence,
-  getGeofenceAreas,
+  searchGeofences,
   updateGeofence,
   deleteGeofence,
   checkPointsInGeofences,
 } from '../services/geofence.js';
 import { isErrorResponse } from '../types/index.js';
+
+/**
+ * The IDs asked for that are not among those returned.
+ *
+ * @param asked - The `geofence_ids` of the request, if any
+ * @param returned - The IDs the API answered with
+ * @returns The asked IDs missing from the answer, without duplicates
+ */
+function missingIds(asked: string[] | undefined, returned: string[]): string[] {
+  if (!asked) return [];
+  const found = new Set(returned);
+  return [...new Set(asked)].filter((id) => !found.has(id));
+}
+
+/**
+ * The output fields that report unknown IDs; empty when every ID was found.
+ *
+ * @param notFound - IDs missing from the answer
+ * @returns `not_found` with a `message` naming them, or nothing
+ */
+function notFoundFields(notFound: string[]): { not_found?: string[]; message?: string } {
+  if (notFound.length === 0) return {};
+  return { not_found: notFound, message: `Not found: ${notFound.join(', ')}` };
+}
 
 /**
  * MCP tool for geofence management and spatial queries
@@ -40,16 +66,19 @@ import { isErrorResponse } from '../types/index.js';
  * - Delivery zone definitions
  * - Service area boundaries
  */
-export class GeofenceTool extends BaseTool<typeof GeofenceToolSchema> {
+export class GeofenceManagerTool extends BaseTool<
+  typeof GeofenceManagerToolSchema,
+  typeof GeofenceManagerToolOutputSchema
+> {
   readonly name = 'geofence_manager';
   readonly description = `Manage geofences and perform spatial queries for asset monitoring and location-based services.
 
 Supports operations:
 - check_point: Test if locations are inside geofence(s) (uses CheckPointsInGeofencesSchema)
 - create: Define new geofence(s) with polygon, circle, or rectangle geometries (uses CreateGeofenceParametersSchema)
-- read: Retrieve geofences by IDs or within a bounding box (uses GetGeofencesParametersSchema)
-- update: Modify existing geofence properties (uses UpdateGeofenceParametersSchema)
-- delete: Remove geofence(s) by ID(s) (uses DeleteGeofenceParametersSchema)`;
+- read: Retrieve geofences by IDs, by keywords (paged), within a bounding box, or near a point (uses GetGeofencesParametersSchema)
+- update: Modify the name, keywords, properties or geometry of a geofence (uses UpdateGeofenceParametersSchema)
+- delete: Remove geofence(s) by ID(s) or by keywords (uses DeleteGeofenceParametersSchema)`;
 
   readonly annotations = {
     title: 'Geofence Manager',
@@ -59,7 +88,7 @@ Supports operations:
   };
 
   constructor() {
-    super({ inputSchema: GeofenceToolSchema });
+    super({ inputSchema: GeofenceManagerToolSchema, outputSchema: GeofenceManagerToolOutputSchema });
   }
 
   async run(
@@ -67,9 +96,11 @@ Supports operations:
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     _extra?: RequestHandlerExtra<any, any>
   ): Promise<CallToolResult> {
-    const input = rawInput as z.infer<typeof GeofenceToolSchema>;
+    const input = rawInput as z.infer<typeof GeofenceManagerToolSchema>;
     this.log('info', `Executing ${this.name}`);
-    const { operation, parameters } = input;
+    const { operation } = input;
+    // Already translated when the call came through the server; direct callers may still use REST names.
+    const parameters = fromRestGeofenceParameters(input.parameters);
 
     switch (operation) {
       case 'create': {
@@ -84,7 +115,7 @@ Supports operations:
         if (isErrorResponse(result)) {
           return this.errorResponse(result);
         }
-        return this.textResponse({
+        return this.structuredResponse({
           success: true,
           geofence_ids: result,
           message: `Geofence(s) created successfully with IDs: ${result.join(', ')}`,
@@ -99,14 +130,20 @@ Supports operations:
             details: validationResult.error.issues,
           });
         }
-        const result = await getGeofenceAreas(validationResult.data);
+        const result = await searchGeofences(validationResult.data);
         if (isErrorResponse(result)) {
           return this.errorResponse(result);
         }
-        return this.textResponse({
+        const notFound = missingIds(
+          validationResult.data.geofence_ids,
+          result.geofences.map((geofence) => geofence.id)
+        );
+        return this.structuredResponse({
           success: true,
-          geofences: result,
-          count: result.length,
+          geofences: result.geofences,
+          count: result.geofences.length,
+          ...(result.page && { page: result.page }),
+          ...notFoundFields(notFound),
         });
       }
 
@@ -122,7 +159,7 @@ Supports operations:
         if (isErrorResponse(result)) {
           return this.errorResponse(result);
         }
-        return this.textResponse({
+        return this.structuredResponse({
           success: true,
           geofence_id: result,
           message: `Geofence ${result} updated successfully`,
@@ -141,10 +178,16 @@ Supports operations:
         if (isErrorResponse(result)) {
           return this.errorResponse(result);
         }
-        return this.textResponse({
+        const { deleted, ...confirmation } = result;
+        // Without the list of what was deleted there is nothing to compare the IDs with.
+        const notFound = deleted.length > 0 ? missingIds(validationResult.data.geofence_ids, deleted) : [];
+        const missing = notFoundFields(notFound);
+        return this.structuredResponse({
           success: true,
-          message: 'Geofences deleted successfully',
-          result,
+          message: missing.message ? `${confirmation.message}. ${missing.message}` : confirmation.message,
+          deleted_ids: deleted,
+          result: confirmation,
+          ...(missing.not_found && { not_found: missing.not_found }),
         });
       }
 
@@ -162,10 +205,16 @@ Supports operations:
         if (isErrorResponse(result)) {
           return this.errorResponse(result);
         }
-        return this.textResponse({
+        const notFound = missingIds(
+          validationResult.data.geofence_ids,
+          result.map((checked) => checked.geofence_id)
+        );
+        const missing = notFoundFields(notFound);
+        return this.structuredResponse({
           success: true,
           result: result,
-          message: 'Location check completed',
+          message: missing.message ? `Location check completed. ${missing.message}` : 'Location check completed',
+          ...(missing.not_found && { not_found: missing.not_found }),
         });
       }
 

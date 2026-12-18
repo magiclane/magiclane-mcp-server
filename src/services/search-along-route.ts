@@ -12,6 +12,7 @@ import type { ErrorResponse } from '../types/index.js';
 import { StopPreference, TargetType, WaypointType } from '../types/enums.js';
 import { API_ENDPOINTS, SEARCH_ALONG_ROUTE_CONFIG } from '../config/constants.js';
 import { extractSubPolyline } from '../utils/polyline.js';
+import { withPlaceName } from './search.js';
 
 /** Search along route API request payload structure */
 interface SearchAlongRoutePayload {
@@ -59,11 +60,11 @@ function buildSearchAlongRoutePayload(
  * @returns {number} Target distance in meters along the route
  */
 function computeTargetDistance(stop: StopRoutingParameters, routeDistance: number, cumulativeDistance: number): number {
-  if (stop.location_poi_preference === StopPreference.Enum['midpoint of the route']) {
+  if (stop.location_poi_preference === StopPreference.enum['midpoint of the route']) {
     return routeDistance * 0.45;
   }
 
-  if (stop.location_poi_preference === StopPreference.Enum['after some distance from departure']) {
+  if (stop.location_poi_preference === StopPreference.enum['after some distance from departure']) {
     return stop.location_poi_distance || cumulativeDistance;
   }
 
@@ -94,8 +95,8 @@ async function searchPointsOfInterestAlongRoute(
   }
 
   const hasTargetPreference =
-    searchParam.location_poi_preference === StopPreference.Enum['midpoint of the route'] ||
-    searchParam.location_poi_preference === StopPreference.Enum['after some distance from departure'];
+    searchParam.location_poi_preference === StopPreference.enum['midpoint of the route'] ||
+    searchParam.location_poi_preference === StopPreference.enum['after some distance from departure'];
 
   if (hasTargetPreference && routeDistance > 0) {
     const initialWindow = routeDistance * SEARCH_ALONG_ROUTE_CONFIG.WINDOW_RATIO;
@@ -112,7 +113,7 @@ async function searchPointsOfInterestAlongRoute(
     );
     let response = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
     if (!isErrorResponse(response) && Array.isArray(response.results) && response.results.length > 0) {
-      return response.results;
+      return response.results.map(withPlaceName);
     }
 
     const widerWindow = routeDistance * SEARCH_ALONG_ROUTE_CONFIG.FALLBACK_WINDOW_RATIO;
@@ -121,7 +122,7 @@ async function searchPointsOfInterestAlongRoute(
     payload = buildSearchAlongRoutePayload(searchParam.waypoint.location, widerPolyline, searchParam.max_poi_deviation);
     response = await fetchApiResponse<SearchAPIResponse>(API_ENDPOINTS.SEARCH, payload);
     if (!isErrorResponse(response) && Array.isArray(response.results) && response.results.length > 0) {
-      return response.results;
+      return response.results.map(withPlaceName);
     }
   }
 
@@ -158,7 +159,7 @@ async function searchPointsOfInterestAlongRoute(
     return createErrorResponse('No stops found along the route with the given parameters.', 404);
   }
 
-  return searchResponseData.results;
+  return searchResponseData.results.map(withPlaceName);
 }
 
 /**
@@ -199,9 +200,9 @@ export async function getStopsAlongRouteSearch(
   let cumulativeDistance = 0;
   for (const intermediatePoint of intermediateStopParameters) {
     if (
-      intermediatePoint.type !== WaypointType.Enum['along_route_poi'] ||
+      intermediatePoint.type !== WaypointType.enum['along_route_poi'] ||
       !intermediatePoint.waypoint ||
-      (intermediatePoint.waypoint.location?.target === TargetType.Enum.pois &&
+      (intermediatePoint.waypoint.location?.target === TargetType.enum.pois &&
         !intermediatePoint.waypoint.location?.poi_categories)
     ) {
       continue;
@@ -217,10 +218,10 @@ export async function getStopsAlongRouteSearch(
     );
 
     if (!isErrorResponse(stopsInfo)) {
-      if (intermediatePoint.location_poi_preference === StopPreference.Enum['midpoint of the route']) {
+      if (intermediatePoint.location_poi_preference === StopPreference.enum['midpoint of the route']) {
         cumulativeDistance = routeDistance * 0.45;
       } else if (
-        intermediatePoint.location_poi_preference === StopPreference.Enum['after some distance from departure']
+        intermediatePoint.location_poi_preference === StopPreference.enum['after some distance from departure']
       ) {
         cumulativeDistance = intermediatePoint.location_poi_distance || cumulativeDistance;
       }

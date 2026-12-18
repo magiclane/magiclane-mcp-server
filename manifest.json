@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "magiclane-mcp-server",
   "display_name": "Magic Lane Maps MCP",
-  "version": "1.2.2",
-  "description": "Geospatial MCP server providing location search, route planning, round-trip generation, isochrone reachability analysis, reverse geocoding, geofence management, and visual map rendering powered by Magic Lane's global mapping technology.",
-  "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, bike, or foot, generate circular round-trips, compute time or distance-based reachability polygons (isochrones), convert coordinates back to addresses, create and query geographic boundaries (geofences), render results as visual PNG map images, and display fully interactive pan-and-zoom maps inside the conversation via MCP Apps. Built on Magic Lane's routing engine and global map data.",
+  "version": "2.0.0",
+  "description": "Geospatial MCP server providing location search, route planning, round-trip generation, isochrone reachability analysis, distance matrices, reverse geocoding, geofence management, weather, and static and interactive map rendering powered by Magic Lane's global mapping technology.",
+  "long_description": "The Magic Lane MCP Server gives AI agents full geospatial intelligence: search for any place or POI by name, calculate multi-stop routes with turn-by-turn instructions for car, truck, bike, foot or public transport (with alternatives and EV charging stops), generate circular round-trips, compute time, distance or energy-based reachability polygons (isochrones), get the road distance and travel time between every pair of locations (distance matrix), convert coordinates back to addresses, create and query geographic boundaries (geofences), get the current weather, forecasts and the weather along a route, render results as visual PNG map images, and display fully interactive pan-and-zoom maps inside the conversation via MCP Apps. Built on Magic Lane's routing engine and global map data.",
   "icon": "./docs/images/magiclane-icon.png",
   "screenshots": [
     "./docs/images/route.png",
@@ -31,36 +31,44 @@
   },
   "tools": [
     {
-      "name": "location_search",
-      "description": "Geocode place names, addresses, POIs, businesses, and landmarks to geographic coordinates. Supports POI category filtering (e.g. restaurants, parking, hospitals) and reference-location-biased ranking. Returns coordinates, formatted addresses, and result metadata."
+      "name": "static_map_render",
+      "description": "Render geographic data as visual PNG (or JPEG/WebP) map images. Supports four render types: 'routing' (calculate and draw a route), 'isochrone' (draw a reachability polygon), 'round_trip' (draw a circular route), and 'map_location' (render a location-centered or bounding-box map). Returns the image encoded as base64; for routing/isochrone/round_trip a JSON text block with the underlying route details is included alongside the image."
     },
     {
       "name": "route_planner",
-      "description": "Calculate optimized routes between two or more locations for car, bicycle, or pedestrian transport modes. Resolves waypoints from place names or coordinates automatically. Returns turn-by-turn instructions, total distance, duration, and full route geometry."
+      "description": "Calculate optimized routes between two or more locations for car, truck, bicycle, pedestrian or public transport, with alternative routes and EV charging stops. Resolves waypoints from place names or coordinates automatically. Returns total distance, duration and turn-by-turn instructions, or on request the route line as a list of points or an encoded polyline."
     },
     {
-      "name": "isochrone_calculator",
-      "description": "Generate isochrone polygons, geographic areas reachable within a given time (seconds) or distance (meters) from a starting point. Accepts coordinates or a place name as origin. Supports car, bicycle, and pedestrian transport modes. Useful for catchment-area analysis and service-zone mapping."
+      "name": "round_trip",
+      "description": "Generate a circular route that departs from and returns to the same location. The loop extent is defined by a range value interpreted as seconds (fastest routing) or meters (shortest routing). Supports car, truck, bicycle, and pedestrian modes. Returns turn-by-turn instructions, total distance, and duration."
+    },
+    {
+      "name": "isochrone",
+      "description": "Generate isochrone polygons, geographic areas reachable within a given time (seconds), distance (meters) or battery energy (watt-hours, for e-bikes and electric vehicles) from a starting point, one per requested range. Accepts coordinates or a place name as origin. Supports car, truck, bicycle, and pedestrian transport modes. Useful for catchment-area analysis and service-zone mapping."
+    },
+    {
+      "name": "location_search",
+      "description": "Geocode place names, addresses, POIs, businesses, and landmarks to geographic coordinates. Supports POI category filtering, broad or detailed (e.g. restaurants, pharmacies, truck parking) and reference-location-biased ranking. Returns coordinates, formatted addresses, and result metadata."
     },
     {
       "name": "reverse_geocode",
       "description": "Convert geographic coordinates to structured address information (street, city, country, postal code). Supports three lookup modes: single-point lookup, area-based search within a bounding radius, and address discovery along a polyline path or route geometry."
     },
     {
-      "name": "round_trip",
-      "description": "Generate a circular route that departs from and returns to the same location. The loop extent is defined by a range value interpreted as seconds (fastest routing) or meters (shortest routing). Supports car, bicycle, and pedestrian modes. Returns route geometry, total distance, and duration."
-    },
-    {
       "name": "geofence_manager",
-      "description": "Full CRUD management of geographic boundaries (geofences) and point-in-geofence spatial queries. Supports polygon, circle, and rectangle geometry types. Operations: create new geofences, read geofences by ID or bounding box, update geofence properties, delete geofences, and check whether one or more coordinates fall inside specified geofences."
+      "description": "Full CRUD management of geographic boundaries (geofences) and point-in-geofence spatial queries. Supports polygon, circle, and rectangle geometry types. Operations: create new geofences, read geofences by ID, by keywords, within a bounding box or near a point, update a geofence's name, keywords, properties or geometry, delete geofences by ID or by keywords, and check whether one or more locations fall inside specified geofences."
     },
     {
-      "name": "static_map_render",
-      "description": "Render geographic data as visual PNG (or JPEG/WebP) map images. Supports four render types: 'routing' (calculate and draw a route), 'isochrone' (draw a reachability polygon), 'round_trip' (draw a circular route), and 'static_map' (render a location-centered or area map). Returns the image encoded as base64; for routing/isochrone/round_trip a JSON text block with the underlying route details is included alongside the image."
+      "name": "distance_matrix",
+      "description": "Compute the road distance and the travel time between every pair of 2 to 25 locations in one call."
+    },
+    {
+      "name": "weather",
+      "description": "Get the current weather, an hourly or daily forecast, or the weather along a route, with weather warnings."
     },
     {
       "name": "interactive_map",
-      "description": "Display an interactive MapLibre GL JS vector-tile map inside the conversation via MCP Apps. Supports seven display types: 'location' (center on a place with optional marker), 'routing' (draw a route with color-coded origin/stop/destination markers), 'isochrone' (shade a reachability polygon), 'round_trip' (trace a circular route), 'search_results' (drop markers for search results), 'geofence' (draw stored geofence areas), and 'path' (plot a custom line). Multiple overlays can be combined on one map, each drawn in its own color. The map supports pan and zoom interactions directly within the chat client."
+      "description": "Display an interactive MapLibre GL JS vector-tile map inside the conversation via MCP Apps. Supports seven display types: 'location' (center on a place with optional marker), 'routing' (draw a route with color-coded origin/stop/destination markers), 'isochrone' (shade a reachability polygon), 'round_trip' (trace a circular route), 'search_results' (drop markers for search results), 'geofence' (draw stored geofence areas), and 'path' (plot a custom line). Multiple overlays can be combined on one map, each drawn in its own color. A route's alternatives are drawn too, and an isochrone with several ranges as one area per range. The map supports pan and zoom interactions directly within the chat client."
     }
   ],
   "user_config": {

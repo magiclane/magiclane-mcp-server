@@ -1,5 +1,16 @@
-build
-docker
-.dockerignore
-.gitignore
+# What `docker build` does not send to the image (built from the root Dockerfile).
+# Keys and local settings never go into an image.
 .env
+.env.*
+!.env.example
+# Installed in the image by `npm ci`; build output and reports are made in the container.
+node_modules
+dist
+coverage
+# Not needed to build or test.
+.git
+.husky
+.vscode
+*.mcpb
+*.tgz
+Claude

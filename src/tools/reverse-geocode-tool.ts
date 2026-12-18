@@ -8,13 +8,14 @@ import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/proto
 import { BaseTool } from './base-tool.js';
 import type { ReverseGeocodeParameters } from '../schemas/reverse-geocode-parameters.js';
 import { ReverseGeocodeParametersSchema } from '../schemas/reverse-geocode-parameters.js';
+import { WaypointResultsSchema } from '../schemas/waypoints-parameters.js';
 import { getReverseGeocodeContent } from '../services/reverse-geocode.js';
 import { isErrorResponse } from '../types/index.js';
 
 /**
  * Reverse geocode tool - converts coordinates to addresses
  */
-export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParametersSchema> {
+export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParametersSchema, typeof WaypointResultsSchema> {
   readonly name = 'reverse_geocode';
 
   readonly description =
@@ -29,7 +30,7 @@ export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParameters
   };
 
   constructor() {
-    super({ inputSchema: ReverseGeocodeParametersSchema });
+    super({ inputSchema: ReverseGeocodeParametersSchema, outputSchema: WaypointResultsSchema });
   }
 
   async run(
@@ -41,6 +42,6 @@ export class ReverseGeocodeTool extends BaseTool<typeof ReverseGeocodeParameters
     this.log('info', `Executing ${this.name}`);
     const reverseResponse = await getReverseGeocodeContent(input);
     if (isErrorResponse(reverseResponse)) return this.errorResponse(reverseResponse);
-    return this.textResponse(reverseResponse);
+    return this.structuredResponse({ results: reverseResponse }, reverseResponse);
   }
 }

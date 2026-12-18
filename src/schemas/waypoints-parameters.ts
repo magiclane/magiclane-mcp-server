@@ -47,7 +47,7 @@ export const WaypointLocationSchema = z
     ),
   })
   .refine((data) => data.coordinates !== undefined || data.location !== undefined, {
-    message: "Either 'coordinates' or 'location' must be provided",
+    error: "Either 'coordinates' or 'location' must be provided",
     path: ['coordinates', 'location'],
   });
 
@@ -120,84 +120,70 @@ export const RoutingStopParametersSchema = z.object({
 export type StopRoutingParameters = z.infer<typeof RoutingStopParametersSchema>;
 export type WaypointLocationParameters = z.infer<typeof WaypointLocationSchema>;
 
-// Output waypoint schema
+// Output waypoint schemas
 
-/**
- * Interface for geographic coordinates
- *
- * Represents a point on Earth's surface using longitude and latitude.
- */
+/** Geographic coordinates as [longitude, latitude]. */
 export type Coordinates = [number, number];
 
 /**
- * Type definition for address information in search responses
+ * Zod schema for a [longitude, latitude] pair.
  *
- * Provides detailed address breakdown including building details,
- * street information, and administrative divisions.
+ * Declared as a fixed-length array rather than a tuple, so the published JSON Schema keeps
+ * `items` a single schema (clients validating against JSON Schema 2020-12 reject the tuple form).
  */
-export interface Address {
-  /** Name of the street or road */
-  street_name?: string;
-  /** Street number or house number */
-  street_number?: string;
-  /** Postal code or ZIP code */
-  postal_code?: string;
-  /** Settlement or neighborhood name */
-  settlement?: string;
-  /** City or municipality name */
-  city?: string;
-  /** County or administrative district */
-  county?: string;
-  /** State or province name */
-  state?: string;
-  /** Country name */
-  country?: string;
-  /** ISO country code (e.g., 'US', 'CA', 'GB') */
-  country_code?: string;
-  /** State or province abbreviation code */
-  state_code?: string;
-}
+export const CoordinatesSchema = z
+  .array(z.number())
+  .length(2)
+  .describe('[longitude, latitude] in decimal degrees, WGS84') as unknown as z.ZodType<Coordinates>;
 
 /**
- * Interface for contact information in search results
- *
- * Contains optional contact details for businesses and POIs
- * including phone, website, and email information.
+ * Address breakdown of a location, with the keys exactly as the API returns them
+ * (several contain a space). Keys not declared here are dropped from the structured output.
  */
-export interface Contact {
-  /** List of contact phone numbers of the location */
-  Phone?: string[];
-  /** List of website URLs of the location */
-  URL?: string[];
-  /** List of email addresses of the location */
-  Email?: string[];
-}
+export const AddressSchema = z.object({
+  'street name': z.string().optional().describe('Name of the street or road'),
+  'street number': z.string().optional().describe('Street number or house number'),
+  'postal code': z.string().optional().describe('Postal code or ZIP code'),
+  settlement: z.string().optional().describe('Settlement or neighborhood name'),
+  city: z.string().optional().describe('City or municipality name'),
+  county: z.string().optional().describe('County or administrative district'),
+  state: z.string().optional().describe('State or province name'),
+  country: z.string().optional().describe('Country name'),
+  'country code': z.string().optional().describe("ISO 3166-1 alpha-3 country code (e.g. 'ROU', 'FRA')"),
+  'state code': z.string().optional().describe('State or province abbreviation code'),
+});
+
+/** Contact details of a business or POI. */
+export const ContactSchema = z.object({
+  Phone: z.array(z.string()).optional().describe('Contact phone numbers of the location'),
+  URL: z.array(z.string()).optional().describe('Website URLs of the location'),
+  Email: z.array(z.string()).optional().describe('Email addresses of the location'),
+});
 
 /**
- * Comprehensive interface for search response data
- *
- * Defines the structure of individual search results including
- * location details, contact information, and metadata.
+ * A resolved location: one search / reverse-geocode result, or one waypoint of a route.
  */
-export interface WaypointResponse {
-  /** Location coordinates [longitude, latitude] */
-  coordinates: [number, number];
-  /** Place entrance coordinates [longitude, latitude] */
-  entrance?: [number, number];
-  /** Location name */
-  name: string;
-  /** Native location name */
-  native_name?: string;
-  /** Location description */
-  description?: string;
-  /** Address components */
-  address?: Address;
-  /** Contact information */
-  contact?: Contact;
-  /** Distance from reference location in meters */
-  distance?: number;
-}
+export const WaypointResponseSchema = z.object({
+  coordinates: CoordinatesSchema.describe('Location coordinates [longitude, latitude]'),
+  entrance: CoordinatesSchema.optional().describe('Place entrance coordinates [longitude, latitude]'),
+  name: z.string().describe('Location name'),
+  native_name: z.string().optional().describe('Location name in the local language'),
+  description: z.string().optional().describe('Location description'),
+  category: z.string().optional().describe('POI category'),
+  address: AddressSchema.optional().describe('Address components'),
+  contact: ContactSchema.optional().describe('Contact information'),
+  distance: z.number().optional().describe('Distance from the reference location in meters'),
+});
 
-export interface SearchAPIResponse {
-  results: WaypointResponse[];
-}
+/**
+ * A list of resolved locations: the search API response body, and the structured output of
+ * the location_search and reverse_geocode tools.
+ */
+export const WaypointResultsSchema = z.object({
+  results: z.array(WaypointResponseSchema).describe('Matching locations, best match first'),
+});
+
+export type Address = z.infer<typeof AddressSchema>;
+export type Contact = z.infer<typeof ContactSchema>;
+export type WaypointResponse = z.infer<typeof WaypointResponseSchema>;
+export type SearchAPIResponse = z.infer<typeof WaypointResultsSchema>;

@@ -248,4 +248,45 @@ describe('Interactive Map Parameters Schema', () => {
     );
     expect(result.success).toBe(false);
   });
+
+  describe("errors name the overlay's own display_type", () => {
+    const issuesOf = (entry: unknown) =>
+      InteractiveMapParametersSchema.safeParse(input([entry])).error?.issues.map((issue) => ({
+        path: issue.path.join('.'),
+        message: issue.message,
+      }));
+
+    it('reports an invalid search category as such, not as missing geofence fields', () => {
+      const issues = issuesOf({
+        display_type: 'search_results',
+        parameters: {
+          text: 'coffee',
+          target: 'pois',
+          poi_categories: ['coffee'],
+          reference_location: { location_text: 'Louvre, Paris' },
+        },
+      });
+
+      expect(issues).toHaveLength(1);
+      expect(issues?.[0].path).toBe('overlayParameters.0.parameters.poi_categories.0');
+      expect(issues?.[0].message).toMatch(/^parameters of display_type "search_results": Invalid option/);
+      expect(issues?.[0].message).toContain('"coffee_shop"');
+      expect(issues?.[0].message).not.toContain('geofence_ids');
+    });
+
+    it('reports parameters that belong to another display type, three problems at most', () => {
+      const issues = issuesOf({ display_type: 'routing', parameters: { ranges: [600], limit: 'x', zoom: {} } });
+
+      expect(issues?.length).toBeLessThanOrEqual(3);
+      expect(issues?.every((issue) => issue.message.startsWith('parameters of display_type "routing": '))).toBe(true);
+      expect(issues?.map((issue) => issue.path)).toContain('overlayParameters.0.parameters.origin');
+    });
+
+    it('leaves an unknown display type, missing parameters and a non-object entry to the object schema', () => {
+      expect(issuesOf({ display_type: 'heatmap', parameters: {} })?.[0].path).toBe('overlayParameters.0.display_type');
+      expect(issuesOf({ display_type: 'path' })?.[0].path).toBe('overlayParameters.0.parameters');
+      expect(issuesOf('routing')?.[0].path).toBe('overlayParameters.0');
+      expect(issuesOf(null)?.[0].path).toBe('overlayParameters.0');
+    });
+  });
 });

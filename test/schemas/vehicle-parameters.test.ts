@@ -99,7 +99,7 @@ describe('VehicleSpecSchema', () => {
       },
     };
 
-    const result = EVParametersSchema.safeParse(params);
+    const result = VehicleSpecSchema.safeParse(params);
     expect(result.success).toBe(false);
   });
 
@@ -113,7 +113,64 @@ describe('VehicleSpecSchema', () => {
       },
     };
 
-    const result = EVParametersSchema.safeParse(params);
+    const result = VehicleSpecSchema.safeParse(params);
     expect(result.success).toBe(false);
+  });
+
+  it('accepts the full EV model of the Routing API', () => {
+    const ev = {
+      batt_capacity: 78000,
+      consumption: 156,
+      battery_health: 0.9,
+      charge: 600,
+      dc_max_power: 170000,
+      ac_max_power: 11000,
+      charging_curve: [
+        [0.1, 170000],
+        [0.8, 60000],
+      ],
+      outside_temperature: -10,
+      outside_temperature_fallback: 20,
+      heat_pump: true,
+      aux_power: 0,
+      preheated_at_departure: false,
+      min_charger_power: 50000,
+      charge_stops_bias: 'more',
+      excluded_chargers: ['dotnl:NL*FAS*50758'],
+      use_live_charger_status: true,
+      use_opening_hours: true,
+      charging_stops: false,
+      charger_ports: [
+        'type3a',
+        'type3c',
+        'iec60309_1p16',
+        'iec60309_3p16',
+        'iec60309_3p32',
+        'domestic_ef',
+        'domestic_h',
+      ],
+    };
+
+    const result = EVParametersSchema.safeParse(ev);
+
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual(ev);
+  });
+
+  it('needs no range when the energy model is given', () => {
+    expect(EVParametersSchema.safeParse({ batt_capacity: 78000, consumption: 156 }).success).toBe(true);
+  });
+
+  it.each([
+    ['an unknown charger port', { charger_ports: ['schuko'] }],
+    ['a battery health of 0', { battery_health: 0 }],
+    ['a battery health above 1', { battery_health: 1.1 }],
+    ['a temperature above 60 °C', { outside_temperature: 61 }],
+    ['a consumption below 50 Wh/km', { consumption: 40 }],
+    ['a negative auxiliary load', { aux_power: -1 }],
+    ['an unknown charging-stop bias', { charge_stops_bias: 'fastest' }],
+    ['a charging curve point of three numbers', { charging_curve: [[0.1, 1000, 2]] }],
+  ])('rejects %s', (_name, ev) => {
+    expect(EVParametersSchema.safeParse(ev).success).toBe(false);
   });
 });

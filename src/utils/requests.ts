@@ -5,6 +5,11 @@
 
 import 'dotenv/config';
 import type { ErrorResponse } from '../types/index.js';
+import { API_ENDPOINTS, HTTP_CONFIG } from '../config/constants.js';
+import { NAME, VERSION } from '../version.js';
+
+/** Identifies this server to the Magic Lane API, e.g. `@magiclane/mcp-server/2.0.0`. */
+const USER_AGENT = `${NAME}/${VERSION}`;
 
 /**
  * Resolves the default request timeout in milliseconds.
@@ -97,176 +102,231 @@ async function parseJsonResponse<T>(res: { text(): Promise<string> }): Promise<T
   return (text === '' ? {} : JSON.parse(text)) as T;
 }
 
+/** Longest upstream error detail passed on, in characters. */
+const MAX_ERROR_DETAIL = 300;
+
 /**
- * Performs HTTP POST request to MagicLane API with JSON response handling.
+ * Pulls a short, readable reason out of an error response body, so the API's own message (for
+ * example which parameter it rejected) reaches the model instead of a bare status line.
  *
- * Executes a POST request using the native fetch API with automatic authentication
- * (API key injection) and JSON serialization of the payload. An AbortController
- * enforces a request timeout that can be overridden per call via `customTimeout`.
+ * Takes the first text field among `message`, `error`, `Error`, `detail`, `error_description` and
+ * `title` (also inside an `error` object) from a JSON body, or the body itself when it is plain
+ * text. HTML pages are skipped. The API key is never echoed back, and the result is cut to
+ * {@link MAX_ERROR_DETAIL} characters.
+ *
+ * @param text - The response body
+ * @returns The reason, or an empty string when there is none worth showing
+ */
+export function describeErrorBody(text: string): string {
+  const body = text.trim();
+  if (body === '' || body.startsWith('<')) return '';
+
+  let detail = body;
+  try {
+    const json = JSON.parse(body) as unknown;
+    const pick = (value: unknown): string | undefined => {
+      if (!value || typeof value !== 'object') return undefined;
+      const record = value as Record<string, unknown>;
+      // The routing APIs answer { error: { code, reason, details } }: the reason, then what was wrong.
+      if (typeof record.reason === 'string' && record.reason) {
+        return typeof record.details === 'string' && record.details
+          ? `${record.reason}: ${record.details}`
+          : record.reason;
+      }
+      for (const key of ['message', 'error', 'Error', 'detail', 'error_description', 'title']) {
+        if (typeof record[key] === 'string' && record[key]) return record[key];
+      }
+      return pick(record.error);
+    };
+    detail = pick(json) ?? (typeof json === 'string' ? json : '');
+  } catch {
+    // Not JSON: the text itself is the reason.
+  }
+
+  const key = process.env.MAGICLANE_API_KEY;
+  if (key) detail = detail.split(key).join('***');
+  detail = detail.replace(/\s+/g, ' ').trim();
+  return detail.length > MAX_ERROR_DETAIL ? `${detail.slice(0, MAX_ERROR_DETAIL - 1)}…` : detail;
+}
+
+/**
+ * Requests that change something on the server. They are repeated only when the first attempt
+ * certainly never reached it (connection refused, name not resolved), never on a busy or
+ * gateway answer, which might have been sent after the change was made.
+ */
+const CHANGING_ENDPOINTS: ReadonlySet<string> = new Set([
+  API_ENDPOINTS.GEOFENCE.ADD_AREA,
+  API_ENDPOINTS.GEOFENCE.UPDATE_AREA,
+  API_ENDPOINTS.GEOFENCE.DELETE_AREAS,
+  API_ENDPOINTS.FLEET_MANAGEMENT.OPTIMIZE,
+]);
+
+/** HTTP methods the Magic Lane API is called with. */
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+/** Error codes of a request that never reached the server. */
+const NOT_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/** The outcome of one attempt, with what is needed to decide on another. */
+interface Attempt<T> {
+  result: T | ErrorResponse;
+  /** HTTP status of an error answer */
+  status?: number;
+  /** The request failed before any answer: 'not-sent' when it certainly never reached the server */
+  failure?: 'not-sent' | 'other';
+  /** Wait asked for by a Retry-After header, in ms */
+  retryAfterMs?: number;
+}
+
+/** Reads a Retry-After header given in seconds; HTTP dates are not used by the API. */
+function retryAfterMs(res: Response): number | undefined {
+  const seconds = Number(res.headers?.get?.('retry-after'));
+  return Number.isFinite(seconds) && seconds >= 0
+    ? Math.min(seconds * 1000, HTTP_CONFIG.RETRY.MAX_DELAY_MS)
+    : undefined;
+}
+
+/**
+ * Sends one request to the Magic Lane API, retrying it when that is safe (see HTTP_CONFIG.RETRY),
+ * and reads the answer with `read`. All exported request helpers go through here.
+ *
+ * @param url - The endpoint
+ * @param init - Method, extra headers and body
+ * @param read - Reads a successful response
+ * @param timeoutMs - Time allowed per attempt
+ */
+async function send<T>(
+  url: string,
+  init: { method: HttpMethod; body?: string; headers?: Record<string, string> },
+  read: (res: Response) => Promise<T>,
+  timeoutMs: number
+): Promise<T | ErrorResponse> {
+  const apiKey = process.env.MAGICLANE_API_KEY;
+  if (!apiKey) {
+    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
+  }
+
+  const { MAX_ATTEMPTS, INITIAL_DELAY_MS, BACKOFF_MULTIPLIER, RETRYABLE_STATUS_CODES } = HTTP_CONFIG.RETRY;
+  const repeatable = init.method === 'GET' || !CHANGING_ENDPOINTS.has(url);
+
+  for (let attempt = 1; ; attempt++) {
+    const outcome = await attemptOnce(url, init, apiKey, read, timeoutMs);
+    const retry =
+      attempt < MAX_ATTEMPTS &&
+      (outcome.failure === 'not-sent' ||
+        (repeatable &&
+          (outcome.failure === 'other' ||
+            (outcome.status !== undefined && (RETRYABLE_STATUS_CODES as readonly number[]).includes(outcome.status)))));
+    if (!retry) return outcome.result;
+    const delay = outcome.retryAfterMs ?? INITIAL_DELAY_MS * BACKOFF_MULTIPLIER ** (attempt - 1);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}
+
+/** One attempt of {@link send}, with its own timeout. */
+async function attemptOnce<T>(
+  url: string,
+  init: { method: HttpMethod; body?: string; headers?: Record<string, string> },
+  apiKey: string,
+  read: (res: Response) => Promise<T>,
+  timeoutMs: number
+): Promise<Attempt<T>> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      method: init.method,
+      headers: {
+        Authorization: apiKey,
+        Accept: 'application/json, text/plain, */*',
+        'User-Agent': USER_AGENT,
+        ...init.headers,
+      },
+      body: init.body,
+      signal: controller.signal,
+    });
+
+    if (!res.ok) {
+      let detail = '';
+      try {
+        detail = describeErrorBody(await res.text());
+      } catch {
+        // No readable body: the status line alone.
+      }
+      return {
+        result: createErrorResponse(
+          `HTTP error: ${res.status} ${res.statusText}${detail ? ` - ${detail}` : ''}`,
+          res.status
+        ),
+        status: res.status,
+        retryAfterMs: retryAfterMs(res),
+      };
+    }
+
+    return { result: await read(res) };
+  } catch (err) {
+    const result = handleFetchError(err);
+    if (result.status_code !== 503) return { result };
+    const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+    return { result, failure: typeof code === 'string' && NOT_SENT_CODES.has(code) ? 'not-sent' : 'other' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/**
+ * Performs an HTTP request with a JSON body (POST by default) to the MagicLane API.
+ *
+ * Sends the payload as JSON with the API key, under a per-attempt timeout that can be
+ * overridden per call via `customTimeout`, and retries when that is safe (see {@link send}).
  *
  * @param {string} url - The API endpoint URL (use constants from API_ENDPOINTS)
  * @param {object} payload - The request payload data (will be serialized as JSON)
  * @param {number} [customTimeout] - Optional request timeout in milliseconds (defaults to 30000)
+ * @param {'POST' | 'PUT' | 'DELETE'} [method] - HTTP method, POST unless the endpoint documents another
  * @returns {Promise<T | ErrorResponse>} Promise resolving to parsed API response data or standardized error
  */
 export async function fetchApiResponse<T>(
   url: string,
   payload: object,
-  customTimeout?: number
+  customTimeout?: number,
+  method: Exclude<HttpMethod, 'GET'> = 'POST'
 ): Promise<T | ErrorResponse> {
-  if (!process.env.MAGICLANE_API_KEY) {
-    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
-  }
-
-  const controller = new AbortController();
-  const timeoutMs = customTimeout ?? defaultTimeoutMs();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: process.env.MAGICLANE_API_KEY,
-        Accept: 'application/json, text/plain, */*',
-        'Content-Type': 'application/json',
-        'User-Agent': 'typescript-client/1.0.0',
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
-    }
-
-    return await parseJsonResponse<T>(res);
-  } catch (err) {
-    return handleFetchError(err);
-  } finally {
-    clearTimeout(timeout);
-  }
+  return send(
+    url,
+    { method, body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } },
+    (res) => parseJsonResponse<T>(res),
+    customTimeout ?? defaultTimeoutMs()
+  );
 }
 
 /**
  * Performs HTTP GET request to MagicLane API with JSON response handling.
  *
- * Executes a GET request using the native fetch API with automatic authentication.
- * Typically used for status checks, data retrieval, and polling operations that
- * don't require a request body. Uses an AbortController to enforce a timeout.
+ * Used for status checks and polling; retried like {@link fetchApiResponse}.
  *
  * @param {string} url - The API endpoint URL (use constants from API_ENDPOINTS)
  * @returns {Promise<T | ErrorResponse>} Promise resolving to parsed API response data or standardized error
  */
 export async function fetchGetApiResponse<T>(url: string): Promise<T | ErrorResponse> {
-  if (!process.env.MAGICLANE_API_KEY) {
-    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
-
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Authorization: process.env.MAGICLANE_API_KEY,
-        Accept: 'application/json, text/plain, */*',
-        'User-Agent': 'typescript-client/1.0.0',
-      },
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
-    }
-
-    return await parseJsonResponse<T>(res);
-  } catch (err) {
-    return handleFetchError(err);
-  } finally {
-    clearTimeout(timeout);
-  }
+  return send(url, { method: 'GET' }, (res) => parseJsonResponse<T>(res), defaultTimeoutMs());
 }
 
 /**
  * Performs HTTP POST request to MagicLane API with binary response handling.
  *
- * Executes a POST request configured to receive binary data instead of JSON.
- * Uses the native fetch API for authentication and payload serialization.
- * Specifically designed for map rendering, image generation, and other binary
- * content endpoints.
+ * For map rendering and other endpoints that answer with image bytes.
  *
  * @param {string} url - The API endpoint URL (typically map rendering endpoints)
  * @param {object} payload - The request payload data (map parameters, styling options, etc.)
  * @returns {Promise<Uint8Array | ErrorResponse>} Promise resolving to binary image data as Uint8Array, or standardized error
  */
 export async function fetchImageBuffer(url: string, payload: object): Promise<Uint8Array | ErrorResponse> {
-  if (!process.env.MAGICLANE_API_KEY) {
-    return createErrorResponse('MAGICLANE_API_KEY not set', 500);
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: process.env.MAGICLANE_API_KEY,
-        Accept: 'application/json, text/plain, */*',
-        'Content-Type': 'application/json',
-        'User-Agent': 'typescript-client/1.0.0',
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
-    }
-
-    const buffer = await res.arrayBuffer();
-    return new Uint8Array(buffer);
-  } catch (err) {
-    return handleFetchError(err);
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-/**
- * Performs HTTP GET request that returns binary data.
- *
- * Executes a GET request using the native fetch API and returns the response body
- * as raw bytes. Intended for endpoints that authenticate via the URL (e.g. a query
- * token) and serve binary payloads such as vector tiles (MVT). No Authorization
- * header is injected — authentication is expected to be carried in the URL.
- *
- * @param {string} url - The fully-formed endpoint URL, including any auth query parameters
- * @returns {Promise<Uint8Array | ErrorResponse>} Promise resolving to binary data as Uint8Array, or standardized error
- */
-export async function fetchGetImageBuffer(url: string): Promise<Uint8Array | ErrorResponse> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), defaultTimeoutMs());
-
-  try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        'User-Agent': 'typescript-client/1.0.0',
-      },
-      signal: controller.signal,
-    });
-
-    if (!res.ok) {
-      return createErrorResponse(`HTTP error: ${res.status} ${res.statusText}`, res.status);
-    }
-
-    const buffer = await res.arrayBuffer();
-    return new Uint8Array(buffer);
-  } catch (err) {
-    return handleFetchError(err);
-  } finally {
-    clearTimeout(timeout);
-  }
+  return send(
+    url,
+    { method: 'POST', body: JSON.stringify(payload), headers: { 'Content-Type': 'application/json' } },
+    async (res) => new Uint8Array(await res.arrayBuffer()),
+    defaultTimeoutMs()
+  );
 }

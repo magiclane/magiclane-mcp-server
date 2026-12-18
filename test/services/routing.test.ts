@@ -5,6 +5,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest';
 import { getRoutingCoordinates, getRoutingDetails, getRoutingFrame } from '../../src/services/routing.js';
+import { decodePolyline } from '../../src/utils/polyline.js';
 import type { RoutingParameters, RoutingResponse } from '../../src/schemas/routing-parameters.js';
 import type { WaypointResponse } from '../../src/schemas/waypoints-parameters.js';
 import * as requests from '../../src/utils/requests.js';
@@ -616,7 +617,7 @@ describe('Parameters parsing', () => {
       type: 'fastest',
       origin: { coordinates: { longitude: 2.3522, latitude: 48.8566 } },
       destination: { coordinates: { longitude: 2.2945, latitude: 48.8584 } },
-      number_of_routes: 15,
+      number_of_routes: 10,
       details: 'full',
       locale: 'en',
       avoid: [],
@@ -1960,5 +1961,311 @@ describe('Parameters parsing', () => {
     // The failed intermediate is skipped: only origin + destination remain.
     expect((routingResponse.waypoints as any[]).length).toBe(2);
     expect(search.getFirstSearchResult).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Routing request and response fields', () => {
+  const base: RoutingParameters = {
+    transport: 'car',
+    type: 'fastest',
+    origin: { coordinates: { longitude: 6.5698, latitude: 53.226 } },
+    destination: { coordinates: { longitude: 3.8964, latitude: 51.5001 } },
+    number_of_routes: 1,
+    details: 'full',
+    locale: 'en',
+    avoid: [],
+    fitness_factor: 0.5,
+    emergency: false,
+    intermediate_waypoints: [],
+  };
+  const route = (distance: number, extra: Record<string, unknown> = {}) => ({
+    distance,
+    time: 3600,
+    bbox: [3.8, 51.5, 6.6, 53.3],
+    points: { type: 'LineString', coordinates: [[6.5698, 53.226, 0]] },
+    instructions: [{ id: 1, turn: 'Head north', distance: 0, time: 0, point: 0, beginSoC: 0.5, endSoC: 0.49 }],
+    ...extra,
+  });
+
+  async function call(parameters: RoutingParameters, routes: unknown[] = [route(1000)]) {
+    let payload: any = null;
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (_url, body: any) => {
+      payload = body;
+      return { routes } as any;
+    });
+    const result = await getRoutingDetails(parameters);
+    return { payload, result: result as RoutingResponse };
+  }
+
+  it('sends every EV field the user set, battery capacity included', async () => {
+    const ev = {
+      batt_capacity: 78000,
+      consumption: 156,
+      battery_health: 0.9,
+      charge: 600,
+      dc_max_power: 170000,
+      ac_max_power: 11000,
+      charging_curve: [
+        [0.1, 170000],
+        [0.8, 60000],
+      ] as [number, number][],
+      departure_soc: 0.5,
+      destination_soc: 0.2,
+      outside_temperature: 10,
+      outside_temperature_fallback: 15,
+      heat_pump: true,
+      aux_power: 300,
+      preheated_at_departure: true,
+      min_charger_power: 50000,
+      charge_stops_bias: 'fewer' as const,
+      excluded_chargers: ['dotnl:NL*FAS*50758'],
+      use_live_charger_status: true,
+      use_opening_hours: false,
+      charging_stops: true,
+      charger_ports: ['ccs2' as const, 'type3c' as const, 'domestic_ef' as const],
+    };
+
+    const { payload } = await call({ ...base, vehicle: { fuel: 'electric', plate: 'B-12-ABC', ev } });
+
+    expect(payload.vehicle).toEqual({ fuel: 'electric', plate: 'B-12-ABC', ...ev });
+  });
+
+  it('sends the requested sections and immutable roadblock avoidance', async () => {
+    const { payload } = await call({
+      ...base,
+      avoid: ['immutable_roadblocks'],
+      sections: ['restrictions', 'country'],
+    });
+
+    expect(payload.avoid).toEqual(['immutable_roadblocks']);
+    expect(payload.sections).toEqual(['restrictions', 'country']);
+  });
+
+  it.each([
+    ['public', 10, 9],
+    ['public', 4, 3],
+    ['car', 3, 2],
+    ['bike', 1, 0],
+  ] as const)(
+    'asks %s routing for at most the alternatives the API computes (%i routes)',
+    async (transport, n, alternatives) => {
+      const { payload } = await call({ ...base, transport, number_of_routes: n });
+
+      expect(payload.alternatives).toBe(alternatives);
+    }
+  );
+
+  it('returns the alternatives after the main route', async () => {
+    const { result } = await call({ ...base, number_of_routes: 3 }, [route(1000), route(1200), route(1500)]);
+
+    expect(result.distance).toBe(1);
+    expect(result.alternatives?.map((alternative) => alternative.distance)).toEqual([1.2, 1.5]);
+    expect(result.alternatives?.[0]).not.toHaveProperty('waypoints');
+    // Alternatives are brief: the main route keeps its instructions, they have none.
+    expect(result.instructions).toHaveLength(1);
+    expect(result.alternatives?.[0]).not.toHaveProperty('instructions');
+  });
+
+  it('leaves the transit stops out of the alternatives and keeps the legs', async () => {
+    const pt = { fare: '3.80 EUR', legs: [{ type: 'railway', line: 'S3', stops: [{ name: 'Central Station' }] }] };
+
+    const { result } = await call({ ...base, transport: 'public', number_of_routes: 2 }, [
+      route(5400, { pt }),
+      route(5600, { pt }),
+      route(5700, { pt: { fare: '3.80 EUR' } }),
+    ]);
+
+    expect(result.pt).toEqual(pt);
+    expect(result.alternatives?.[0].pt).toEqual({ fare: '3.80 EUR', legs: [{ type: 'railway', line: 'S3' }] });
+    expect(result.alternatives?.[1].pt).toEqual({ fare: '3.80 EUR' });
+  });
+
+  it.each(['path', 'timedistance'] as const)(
+    'returns the totals without instructions for details "%s"',
+    async (details) => {
+      const { result } = await call({ ...base, details }, [route(1000, { consumedEnergy: 150 })]);
+
+      expect(result).not.toHaveProperty('instructions');
+      expect(result).toMatchObject({ distance: 1, consumedEnergy: 150 });
+    }
+  );
+
+  it('leaves alternatives out when the API returns one route', async () => {
+    const { result } = await call(base);
+
+    expect(result).not.toHaveProperty('alternatives');
+  });
+
+  it('keeps the EV energy, charging stops, public transport data and sections', async () => {
+    const segments = [
+      {
+        distance: 164315,
+        time: 7392,
+        beginSoC: 0.5,
+        endSoC: 0.11,
+        chargeTime: 1147,
+        chargingStop: { chargerId: 'dotnl:NL*FAS*50758', name: "Fastned 't Veentje", connector: 'ccs2' },
+      },
+      { distance: 168414, time: 6656, beginSoC: 0.6, endSoC: 0.23 },
+    ];
+    const pt = { fare: '5.00 RON', legs: [{ segment_index: 1, type: 'bus', line: '4' }] };
+    const sections = { country: [{ iso: 'NLD', start_point: 0, end_point: 10 }] };
+
+    const { result } = await call(base, [
+      route(332729, { consumedEnergy: 52752, averageConsumption: 158.5, segments, pt, sections }),
+    ]);
+
+    expect(result).toMatchObject({ consumedEnergy: 52752, averageConsumption: 158.5, segments, pt, sections });
+    expect(result.instructions?.[0]).toEqual({ id: 1, turn: 'Head north', beginSoC: 0.5, endSoC: 0.49 });
+  });
+
+  describe('route_format', () => {
+    const line = [
+      [6.569812, 53.226004, 12],
+      [6.5701, 53.2251, 13],
+      [3.8964, 51.5001, 2],
+    ];
+    const withLine = (distance: number) => route(distance, { points: { type: 'LineString', coordinates: line } });
+    const rounded = [
+      [6.56981, 53.226],
+      [6.5701, 53.2251],
+      [3.8964, 51.5001],
+    ];
+
+    it('returns the instructions and no geometry by default, and for "instructions"', async () => {
+      for (const parameters of [base, { ...base, route_format: 'instructions' as const }]) {
+        const { result } = await call(parameters, [withLine(1000)]);
+
+        expect(result.instructions).toHaveLength(1);
+        expect(result).not.toHaveProperty('points');
+        expect(result).not.toHaveProperty('polyline');
+      }
+    });
+
+    it('returns the line of every route as [longitude, latitude] points instead of the instructions', async () => {
+      const { result, payload } = await call({ ...base, route_format: 'points', number_of_routes: 2 }, [
+        withLine(1000),
+        withLine(1200),
+      ]);
+
+      expect(payload.geometry).toBe('lineString');
+      expect(result.points).toEqual(rounded);
+      expect(result.alternatives?.[0].points).toEqual(rounded);
+      expect(result).not.toHaveProperty('instructions');
+      expect(result).not.toHaveProperty('polyline');
+      expect(result).toMatchObject({ distance: 1, time: 1 });
+    });
+
+    it('returns the line of every route as an encoded polyline, latitude first', async () => {
+      const { result } = await call({ ...base, route_format: 'polyline', number_of_routes: 2 }, [
+        withLine(1000),
+        withLine(1200),
+      ]);
+
+      expect(typeof result.polyline).toBe('string');
+      expect(decodePolyline(result.polyline as string)).toEqual(rounded.map(([lon, lat]) => [lat, lon]));
+      expect(result.alternatives?.[0].polyline).toBe(result.polyline);
+      expect(result).not.toHaveProperty('instructions');
+      expect(result).not.toHaveProperty('points');
+    });
+
+    it('returns an empty line for a route without geometry', async () => {
+      const bare = { distance: 1000, time: 3600 };
+
+      expect((await call({ ...base, route_format: 'points' }, [bare])).result.points).toEqual([]);
+      expect((await call({ ...base, route_format: 'polyline' }, [bare])).result.polyline).toBe('');
+    });
+
+    it('adds the line to the details of a rendered route map', async () => {
+      vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ routes: [withLine(1000)] } as any);
+      const render = await import('../../src/services/static-map-render.js');
+      vi.spyOn(render, 'getRenderedPath').mockResolvedValue(new Uint8Array([1]));
+
+      const frame = (await getRoutingFrame({ ...base, route_format: 'points' }, 'png')) as any;
+
+      expect(frame.info.points).toEqual(rounded);
+      expect(frame.info).not.toHaveProperty('instructions');
+    });
+  });
+});
+
+describe('route notes', () => {
+  const answer = (segments?: object[], waypoints?: object[]): object => ({
+    routes: [
+      {
+        waypoints: waypoints ?? [
+          { name: 'Berlin', coordinates: [13.405, 52.52] },
+          { name: 'Prague', coordinates: [14.4378, 50.0755] },
+        ],
+        geometry: 'lineString',
+        time: 18000,
+        distance: 352000,
+        locale: 'en',
+        ...(segments && { segments }),
+      },
+    ],
+  });
+  const request = (overrides: Partial<RoutingParameters>): RoutingParameters => ({
+    transport: 'car',
+    type: 'fastest',
+    origin: { coordinates: { longitude: 13.405, latitude: 52.52 } },
+    destination: { coordinates: { longitude: 14.4378, latitude: 50.0755 } },
+    details: 'timedistance',
+    locale: 'en',
+    avoid: [],
+    number_of_routes: 1,
+    fitness_factor: 0.5,
+    emergency: false,
+    intermediate_waypoints: [],
+    ...overrides,
+  });
+  const notesOf = async (parameters: RoutingParameters): Promise<string[] | undefined> =>
+    ((await getRoutingDetails(parameters)) as RoutingResponse).notes;
+  const charging = [{ distance: 49602, time: 21172, chargingStop: { name: 'EnBW', chargePower: 11000 } }];
+  const ev = { batt_capacity: 80000, range: 250000, charger_ports: ['ccs2'] };
+
+  it('has no notes for a plain route', async () => {
+    mockApiResponse = answer();
+    expect(await notesOf(request({}))).toBeUndefined();
+  });
+
+  it('says that a scenic bike route was calculated as fastest', async () => {
+    mockApiResponse = answer();
+    expect(await notesOf(request({ transport: 'bike', type: 'scenic' }))).toEqual([
+      'type "scenic" is not available for transport "bike": the route was calculated as "fastest"',
+    ]);
+  });
+
+  it('warns that charging is planned at AC power when dc_max_power is missing', async () => {
+    mockApiResponse = answer(charging);
+    const notes = await notesOf(request({ vehicle: { fuel: 'electric', ev } as any }));
+    expect(notes).toEqual([expect.stringContaining('vehicle.ev.dc_max_power was not given')]);
+
+    // With the DC power given, or without a charging stop, there is nothing to warn about.
+    expect(
+      await notesOf(request({ vehicle: { fuel: 'electric', ev: { ...ev, dc_max_power: 150000 } } as any }))
+    ).toBeUndefined();
+    mockApiResponse = answer([{ distance: 352000, time: 18000 }]);
+    expect(await notesOf(request({ vehicle: { fuel: 'electric', ev } as any }))).toBeUndefined();
+  });
+
+  it('warns about an origin or destination resolved far from its reference location', async () => {
+    mockApiResponse = answer();
+    const farAway = {
+      name: "St Paul's",
+      coordinates: [-0.12, 51.51],
+      address: { city: 'Perth', country: 'Australia' },
+      distance: 14470000,
+    } as WaypointResponse;
+    const spy = vi.spyOn(search, 'getFirstSearchResult').mockResolvedValue(farAway);
+    const place = { location: { text: "St Paul's", target: 'pois', reference_location: { location_text: 'London' } } };
+
+    const notes = await notesOf(request({ origin: place as any, destination: place as any }));
+
+    expect(notes).toEqual([
+      expect.stringContaining('the origin was resolved to "St Paul\'s" (Perth, Australia), 14470 km'),
+      expect.stringContaining('the destination was resolved to "St Paul\'s"'),
+    ]);
+    spy.mockRestore();
   });
 });

@@ -47,6 +47,9 @@ vi.mock('../../src/services/geofence.js', () => ({
 import * as search from '../../src/services/search.js';
 import * as routing from '../../src/services/routing.js';
 import * as isochrone from '../../src/services/isochrone.js';
+
+/** The isochrone service answer for these areas (one per range). */
+const isoResults = (...isochrones: unknown[]): any => ({ isochrones });
 import * as roundTrip from '../../src/services/round-trip.js';
 import * as reverseGeocode from '../../src/services/reverse-geocode.js';
 import * as geofence from '../../src/services/geofence.js';
@@ -58,7 +61,7 @@ const MOCK_WAYPOINT = {
   name: 'Paris',
   native_name: 'Paris',
   description: 'Capital of France',
-  address: { street_name: 'Rue de Rivoli', city: 'Paris', country: 'France' },
+  address: { 'street name': 'Rue de Rivoli', city: 'Paris', country: 'France' },
 };
 
 const MOCK_ROUTE_RESULT = {
@@ -158,13 +161,13 @@ describe('resolveOverlayData', () => {
     });
 
     it('should omit the address line in the label when address has no usable parts', async () => {
-      // `address` is present but none of street_name/city/country are set, so
+      // `address` is present but none of street name/city/country are set, so
       // `if (addrParts.length > 0)` takes its FALSE branch and no address segment
       // is appended to the label.
       vi.mocked(search.getLocation).mockResolvedValue({
         coordinates: [2.3522, 48.8566] as [number, number],
         name: 'Nameless Spot',
-        address: { postal_code: '75001' },
+        address: { 'postal code': '75001' },
       } as any);
 
       const input: InteractiveMapParameters = {
@@ -244,7 +247,7 @@ describe('resolveOverlayData', () => {
         ...MOCK_WAYPOINT,
         native_name: undefined,
         description: undefined,
-        address: { street_name: 'Rue de Rivoli', city: 'Paris', country: 'France' },
+        address: { 'street name': 'Rue de Rivoli', city: 'Paris', country: 'France' },
       } as any);
 
       const input: InteractiveMapParameters = {
@@ -288,6 +291,95 @@ describe('resolveOverlayData', () => {
         // Label is "Route <origin> to <destination>" (MOCK route: Paris -> Louvre).
         expect(result.displayLabel).toBe('Route Paris to Louvre');
       }
+    });
+
+    it('should draw the alternative routes under the main route, each with its distance and duration', async () => {
+      const alternativeLine = [
+        [2.3522, 48.8566],
+        [2.36, 48.85],
+        [2.337, 48.861],
+      ];
+      vi.mocked(routing.getRoutingApiResponse).mockResolvedValue({
+        ...MOCK_ROUTE_RESULT,
+        alternatives: [
+          { points: { coordinates: alternativeLine }, distance: 6200, time: 780 },
+          // No geometry: listed in the details, left out of the map.
+          { points: { coordinates: [] }, distance: 7000, time: 900 },
+          { distance: 7100, time: 910 },
+          { points: { coordinates: alternativeLine }, distance: 8000, time: 1000 },
+        ],
+      } as any);
+
+      const result = await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: { ...BASE_ROUTING_PARAMS, number_of_routes: 3 },
+      });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.routes).toEqual([
+          {
+            coordinates: result.routeCoordinates,
+            label: 'Route Paris to Louvre',
+            info: result.routeInfo,
+          },
+          {
+            coordinates: alternativeLine,
+            color: '#34d399',
+            label: 'Alternative 1',
+            info: 'Distance:   6.2 km\nDuration:   13 min',
+            alternative: true,
+          },
+          expect.objectContaining({ label: 'Alternative 4', color: '#a855f7', alternative: true }),
+        ]);
+        expect(vi.mocked(routing.buildRouteInstructionsSummary).mock.calls[0][2]).toHaveLength(4);
+      }
+    });
+
+    it('should say in the route info when the alternatives asked for were not computed', async () => {
+      vi.mocked(routing.getRoutingApiResponse).mockResolvedValue(MOCK_ROUTE_RESULT as any);
+      const stop = { type: 'coordinates', waypoint: { coordinates: { longitude: 2.36, latitude: 48.86 } } };
+
+      const withStop = await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: { ...BASE_ROUTING_PARAMS, number_of_routes: 3, intermediate_waypoints: [stop] },
+      });
+      const direct = await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: { ...BASE_ROUTING_PARAMS, number_of_routes: 3 },
+      });
+      const notAsked = await run({ display_type: 'routing', zoom: 12, parameters: BASE_ROUTING_PARAMS });
+
+      expect((withStop as any).routeInfo).toContain('Alternatives: none (not computed for a route with stops)');
+      expect((direct as any).routeInfo).toContain('Alternatives: none found');
+      expect((notAsked as any).routeInfo).not.toContain('Alternatives');
+    });
+
+    it('should pass the route format on to the route details', async () => {
+      vi.mocked(routing.getRoutingApiResponse).mockResolvedValue(MOCK_ROUTE_RESULT as any);
+
+      await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: { ...BASE_ROUTING_PARAMS, route_format: 'polyline' },
+      });
+
+      expect(vi.mocked(routing.buildRouteInstructionsSummary).mock.calls.at(-1)?.slice(3)).toEqual([
+        undefined,
+        'polyline',
+      ]);
+    });
+
+    it('should not use the routes list for a route without alternatives', async () => {
+      vi.mocked(routing.getRoutingApiResponse).mockResolvedValue({ ...MOCK_ROUTE_RESULT, alternatives: [] } as any);
+
+      const result = await run({ display_type: 'routing', zoom: 12, parameters: BASE_ROUTING_PARAMS });
+
+      expect(result).not.toHaveProperty('routes');
+      expect(result).toHaveProperty('routeCoordinates');
     });
 
     it('should include intermediate stops in the route label', async () => {
@@ -477,19 +569,43 @@ describe('resolveOverlayData', () => {
       locale: 'en',
     };
 
-    it('should return isochrone overlay with polygon and marker', async () => {
+    it('should show the note of an isochrone computed from a nearby point', async () => {
       vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
-        points: {
-          coordinates: [
-            [2.33, 48.84],
-            [2.37, 48.84],
-            [2.37, 48.87],
-            [2.33, 48.87],
-          ],
-        },
-        distance: 5000,
-        time: 600,
+        ...isoResults({
+          points: {
+            coordinates: [
+              [2.33, 48.84],
+              [2.37, 48.84],
+              [2.37, 48.87],
+            ],
+          },
+          distance: 600,
+          time: 600,
+        }),
+        departure: [2.3522, 48.8544],
+        note: 'The departure lies on a road that "car" cannot leave.',
       } as any);
+
+      const result = await run({ display_type: 'isochrone', zoom: 12, parameters: ISO_PARAMS });
+
+      expect((result as any).routeInfo).toContain('Note:       The departure lies on a road that "car" cannot leave.');
+    });
+
+    it('should return isochrone overlay with polygon and marker', async () => {
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: {
+            coordinates: [
+              [2.33, 48.84],
+              [2.37, 48.84],
+              [2.37, 48.87],
+              [2.33, 48.87],
+            ],
+          },
+          distance: 5000,
+          time: 600,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
 
       const input: InteractiveMapParameters = {
@@ -524,7 +640,7 @@ describe('resolveOverlayData', () => {
     };
 
     it('should label with city/country when the departure has an address but no name', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(ISO_POLY as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(isoResults(ISO_POLY));
       // Nameless but addressed departure -> shortWaypointName uses city + country.
       vi.mocked(search.getLocation).mockResolvedValue({
         coordinates: [2.3522, 48.8566],
@@ -539,11 +655,11 @@ describe('resolveOverlayData', () => {
     });
 
     it('should label with the street when the departure has only a street name', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(ISO_POLY as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(isoResults(ISO_POLY));
       // No name, no city/country -> falls back to the street name.
       vi.mocked(search.getLocation).mockResolvedValue({
         coordinates: [2.3522, 48.8566],
-        address: { street_name: 'Unter den Linden' },
+        address: { 'street name': 'Unter den Linden' },
       } as any);
 
       const result = await run({ display_type: 'isochrone', zoom: 12, parameters: ISO_PARAMS });
@@ -554,11 +670,11 @@ describe('resolveOverlayData', () => {
     });
 
     it('should fall back to coordinates when the departure address has no city/country or street', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(ISO_POLY as any);
-      // Address present but with none of city/country/street_name -> coordinate fallback.
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(isoResults(ISO_POLY));
+      // Address present but with none of city/country/street name -> coordinate fallback.
       vi.mocked(search.getLocation).mockResolvedValue({
         coordinates: [2.3522, 48.8566],
-        address: { postal_code: '10117' },
+        address: { 'postal code': '10117' },
       } as any);
 
       const result = await run({ display_type: 'isochrone', zoom: 12, parameters: ISO_PARAMS });
@@ -569,7 +685,7 @@ describe('resolveOverlayData', () => {
     });
 
     it('should fall back to "point" when the departure has no name, address or coordinates', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(ISO_POLY as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(isoResults(ISO_POLY));
       // No name, no address, empty coordinates; reverse geocode returns nothing.
       vi.mocked(search.getLocation).mockResolvedValue({ coordinates: [] } as any);
       vi.mocked(reverseGeocode.getReverseGeocodeContent).mockResolvedValue([] as any);
@@ -582,17 +698,19 @@ describe('resolveOverlayData', () => {
     });
 
     it('should use isochrone polygon center when departure resolution fails', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
-        points: {
-          coordinates: [
-            [2.33, 48.84],
-            [2.37, 48.84],
-            [2.37, 48.87],
-          ],
-        },
-        distance: 2000,
-        time: 300,
-      } as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: {
+            coordinates: [
+              [2.33, 48.84],
+              [2.37, 48.84],
+              [2.37, 48.87],
+            ],
+          },
+          distance: 2000,
+          time: 300,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue({
         error: 'Not found',
         status_code: 404,
@@ -633,11 +751,13 @@ describe('resolveOverlayData', () => {
     it('should return an error when the isochrone geometry is empty', async () => {
       // An empty coordinate array must not slip past the geometry guard and produce
       // a phantom [0,0]-centered map.
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
-        points: { coordinates: [] },
-        distance: 0,
-        time: 0,
-      } as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: { coordinates: [] },
+          distance: 0,
+          time: 0,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
 
       const input: InteractiveMapParameters = {
@@ -654,16 +774,18 @@ describe('resolveOverlayData', () => {
     });
 
     it('should center on the first isochrone coordinate when the departure lookup fails', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
-        points: {
-          coordinates: [
-            [2.33, 48.84],
-            [2.37, 48.87],
-          ],
-        },
-        distance: 5000,
-        time: 600,
-      } as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: {
+            coordinates: [
+              [2.33, 48.84],
+              [2.37, 48.87],
+            ],
+          },
+          distance: 5000,
+          time: 600,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue({
         error: 'Not found',
         status_code: 404,
@@ -682,6 +804,123 @@ describe('resolveOverlayData', () => {
         // No departure waypoint -> no marker; center falls back to the polygon's first point.
         expect(result.center).toEqual([2.33, 48.84]);
         expect(result.markers).toHaveLength(0);
+      }
+    });
+
+    const area = (range: number, lon: number) => ({
+      points: {
+        coordinates: [
+          [lon, 48.84],
+          [lon + 0.04, 48.84],
+          [lon + 0.04, 48.87],
+        ],
+      },
+      distance: range,
+      time: range,
+    });
+
+    it('should draw one area per range, largest first, and list the ranges as requested', async () => {
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults(area(600, 2.1), area(1800, 2.2), area(1200, 2.3))
+      );
+      vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
+
+      const result = await run({
+        display_type: 'isochrone',
+        zoom: 12,
+        parameters: { ...ISO_PARAMS, ranges: [600, 1800, 1200] },
+      });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.isochroneCoordinates).toBeUndefined();
+        expect(result.isochrones!.map((i) => i.label)).toEqual([
+          'Isochrone Paris: 30 min',
+          'Isochrone Paris: 20 min',
+          'Isochrone Paris: 10 min',
+        ]);
+        expect(result.isochrones![0].coordinates[0]).toEqual([2.2, 48.84]);
+        expect(new Set(result.isochrones!.map((i) => i.color)).size).toBe(3);
+        expect(result.routeInfo).toContain('Ranges:     10 min, 30 min, 20 min');
+        expect(result.routeInfo).not.toContain('Distance');
+        expect(result.details).toEqual(isoResults(area(600, 2.1), area(1800, 2.2), area(1200, 2.3)));
+      }
+    });
+
+    it.each([
+      [{ type: 'fastest', ranges: [45] }, 'Range:      45 s'],
+      [{ type: 'fastest', ranges: [5400] }, 'Range:      1h 30min'],
+      [{ type: 'shortest', ranges: [5000] }, 'Range:      5.0 km'],
+      [{ type: 'shortest', ranges: [800] }, 'Range:      800 m'],
+      [
+        {
+          type: 'economic',
+          ranges: [5000],
+          vehicle: { fuel: 'electric', ev: { batt_capacity: 78000, consumption: 154 } },
+        },
+        'Range:      5.0 kWh',
+      ],
+      [{ type: 'economic', transport: 'bike', profile: 'city_pedelec', ranges: [250] }, 'Range:      250 Wh'],
+    ])('should show the range in the unit of the type (%o)', async (extra, expected) => {
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(isoResults(area(extra.ranges[0], 2.3)));
+      vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
+
+      const result = await run({ display_type: 'isochrone', zoom: 12, parameters: { ...ISO_PARAMS, ...extra } });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.isochroneCoordinates).toBeDefined();
+        expect(result.routeInfo).toContain(expected);
+      }
+    });
+
+    it('should draw only the areas that have a geometry', async () => {
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults(
+          area(600, 2.1),
+          { points: { coordinates: [] }, distance: 1200, time: 1200 },
+          { distance: 1800, time: 1800 }
+        )
+      );
+      vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
+
+      const result = await run({
+        display_type: 'isochrone',
+        zoom: 12,
+        parameters: { ...ISO_PARAMS, ranges: [600, 1200, 1800] },
+      });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.isochroneCoordinates).toBeDefined();
+        expect(result.routeInfo).toContain('Ranges:     10 min, 20 min, 30 min');
+      }
+    });
+
+    it('should give every area of a several-range entry its own color on a multi-overlay map', async () => {
+      vi.mocked(isochrone.getIsochroneContent)
+        .mockResolvedValueOnce(isoResults(area(600, 2.1), area(1200, 2.2)))
+        .mockResolvedValueOnce(isoResults(area(900, 2.3)));
+      vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
+
+      const result = await run({
+        display_type: 'isochrone',
+        zoom: 12,
+        parameters: [
+          { ...ISO_PARAMS, ranges: [600, 1200] },
+          { ...ISO_PARAMS, ranges: [900] },
+        ],
+      });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.isochrones).toHaveLength(3);
+        expect(new Set(result.isochrones!.map((i) => i.color)).size).toBe(3);
+        // The entry summary is listed once, on its first (largest) area.
+        expect(result.isochrones!.map((i) => Boolean(i.info))).toEqual([true, false, true]);
+        expect(result.isochrones![0].label).toBe('Isochrone Paris: 20 min');
+        expect(result.markers![0].color).toBe(result.isochrones![0].color);
+        expect(result.displayLabel).toContain('3 isochrones');
       }
     });
   });
@@ -831,7 +1070,7 @@ describe('resolveOverlayData', () => {
           ...MOCK_WAYPOINT,
           name: 'Cafe Central',
           description: 'Coffeehouse',
-          address: { street_number: '14', street_name: 'Herrengasse', city: 'Vienna', country: 'Austria' },
+          address: { 'street number': '14', 'street name': 'Herrengasse', city: 'Vienna', country: 'Austria' },
           distance: 320,
           contact: { Phone: ['+43 1 533 3763'], URL: ['https://cafecentral.wien'] },
         },
@@ -883,7 +1122,7 @@ describe('resolveOverlayData', () => {
         {
           coordinates: [2.3522, 48.8566] as [number, number],
           description: 'Bakery',
-          address: { street_name: 'Rue Cler', city: 'Paris', country: 'France' },
+          address: { 'street name': 'Rue Cler', city: 'Paris', country: 'France' },
         },
       ];
       vi.mocked(search.getSearchContent).mockResolvedValue(results as any);
@@ -1190,18 +1429,63 @@ describe('resolveOverlayData', () => {
       }
     });
 
-    it('should render multiple isochrones as separate overlays', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
+    it('should give each alternative its own color and count the alternatives apart', async () => {
+      const alternative = {
         points: {
           coordinates: [
-            [2.33, 48.84],
-            [2.37, 48.84],
-            [2.37, 48.87],
+            [2.3522, 48.8566],
+            [2.36, 48.85],
           ],
         },
-        distance: 5000,
-        time: 600,
-      } as any);
+        distance: 6200,
+        time: 780,
+      };
+      vi.mocked(routing.getRoutingApiResponse)
+        .mockResolvedValueOnce({ ...MOCK_ROUTE_RESULT, alternatives: [alternative, alternative] } as any)
+        .mockResolvedValueOnce(MOCK_ROUTE_RESULT as any);
+
+      const result = await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: [{ ...BASE_ROUTING_PARAMS, number_of_routes: 3 }, BASE_ROUTING_PARAMS],
+      });
+
+      expect(result).not.toHaveProperty('error');
+      if (!('error' in result)) {
+        expect(result.routes!.map((route) => [route.label, route.color, route.alternative ?? false])).toEqual([
+          ['Route Paris to Louvre', '#3d9bff', false],
+          ['Route Paris to Louvre - Alternative 1', '#34d399', true],
+          ['Route Paris to Louvre - Alternative 2', '#f59e0b', true],
+          ['Route Paris to Louvre', '#e53935', false],
+        ]);
+        expect(result.displayLabel).toContain('2 routes (+2 alternatives)');
+      }
+
+      vi.mocked(routing.getRoutingApiResponse)
+        .mockResolvedValueOnce({ ...MOCK_ROUTE_RESULT, alternatives: [alternative] } as any)
+        .mockResolvedValueOnce({ error: 'No route', status_code: 404 } as any);
+      const one = await run({
+        display_type: 'routing',
+        zoom: 12,
+        parameters: [{ ...BASE_ROUTING_PARAMS, number_of_routes: 2 }, BASE_ROUTING_PARAMS],
+      });
+      expect((one as any).displayLabel).toContain('1 route (+1 alternative)');
+    });
+
+    it('should render multiple isochrones as separate overlays', async () => {
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: {
+            coordinates: [
+              [2.33, 48.84],
+              [2.37, 48.84],
+              [2.37, 48.87],
+            ],
+          },
+          distance: 5000,
+          time: 600,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
 
       const input: InteractiveMapParameters = {
@@ -1444,17 +1728,19 @@ describe('resolveOverlayData', () => {
       // marker) resolves, so the summary uses the singular "isochrone"/"marker" form.
       vi.mocked(isochrone.getIsochroneContent)
         .mockResolvedValueOnce({ error: 'Isochrone failed', status_code: 500 } as any)
-        .mockResolvedValueOnce({
-          points: {
-            coordinates: [
-              [2.33, 48.84],
-              [2.37, 48.84],
-              [2.37, 48.87],
-            ],
-          },
-          distance: 5000,
-          time: 600,
-        } as any);
+        .mockResolvedValueOnce(
+          isoResults({
+            points: {
+              coordinates: [
+                [2.33, 48.84],
+                [2.37, 48.84],
+                [2.37, 48.87],
+              ],
+            },
+            distance: 5000,
+            time: 600,
+          })
+        );
       vi.mocked(search.getLocation).mockResolvedValue(MOCK_WAYPOINT as any);
 
       const input: InteractiveMapParameters = {
@@ -1467,6 +1753,8 @@ describe('resolveOverlayData', () => {
 
       expect(result).not.toHaveProperty('error');
       if (!('error' in result)) {
+        expect(result.skipped).toEqual(['Overlay 1 (isochrone): Isochrone failed']);
+        expect(result.details).toEqual([{ isochrones: [expect.objectContaining({ distance: 5000, time: 600 })] }]);
         expect(result.isochrones).toHaveLength(1);
         expect(result.markers).toHaveLength(1);
         expect(result.displayLabel).toBe('1 isochrone, 1 marker');
@@ -1673,7 +1961,7 @@ describe('resolveOverlayData', () => {
     const REVERSE_GEOCODED = {
       coordinates: [2.3522, 48.8566] as [number, number],
       name: 'Reverse-Geocoded Place',
-      address: { street_name: 'Some Street', city: 'Paris', country: 'France' },
+      address: { 'street name': 'Some Street', city: 'Paris', country: 'France' },
     };
 
     it('should call reverse geocode when location waypoint has only coordinates', async () => {
@@ -1865,11 +2153,13 @@ describe('resolveOverlayData', () => {
     });
 
     it('should enrich isochrone departure when provided as bare coordinates', async () => {
-      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue({
-        points: { coordinates: [[2.33, 48.84]] },
-        distance: 1000,
-        time: 600,
-      } as any);
+      vi.mocked(isochrone.getIsochroneContent).mockResolvedValue(
+        isoResults({
+          points: { coordinates: [[2.33, 48.84]] },
+          distance: 1000,
+          time: 600,
+        })
+      );
       vi.mocked(search.getLocation).mockResolvedValue(BARE_WAYPOINT);
       vi.mocked(reverseGeocode.getReverseGeocodeContent).mockResolvedValue([REVERSE_GEOCODED] as any);
 

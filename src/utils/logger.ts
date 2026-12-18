@@ -11,7 +11,7 @@
  *
  * Non-error logs (info, warn, debug) are gated behind the `VERBOSE` environment
  * variable and only printed when it is enabled ("true"/"1"/"yes"/"on",
- * case-insensitive). Errors are always printed regardless of `VERBOSE`.
+ * case-insensitive). Errors and notices are always printed regardless of `VERBOSE`.
  */
 
 const getTimestamp = (): string => new Date().toISOString();
@@ -58,6 +58,18 @@ export const logger = {
    */
   warn: (msg: string): void => {
     if (isVerbose()) console.error(`[${getTimestamp()}] [WARN]: ${msg}`);
+  },
+
+  /**
+   * Logs a warning to stderr whatever `VERBOSE` says.
+   *
+   * Use for the few warnings an operator must see even with quiet logs, such as a server
+   * reachable from other machines.
+   *
+   * @param {string} msg - The warning message to log
+   */
+  notice: (msg: string): void => {
+    console.error(`[${getTimestamp()}] [WARN]: ${msg}`);
   },
 
   /**

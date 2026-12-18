@@ -1,64 +1,52 @@
 #!/usr/bin/env node
 /**
- * SPDX-FileCopyrightText: 2025-2026 Magic Lane International B.V. <info@magiclane.com>
+ * SPDX-FileCopyrightText: 2026 Magic Lane International B.V. <info@magiclane.com>
  * SPDX-License-Identifier: Apache-2.0
  *
- * Cross-platform launcher for the MCP Inspector against the HTTP transport.
+ * Cross-platform launcher for the MCP Inspector (v2) against the HTTP transport.
  *
- * Reads MAGICLANE_API_KEY from the environment and passes it as the required
- * `magiclane-api-key` header. Doing the expansion in Node (instead of the npm
- * script) avoids shell-specific quoting / ${VAR} vs %VAR% differences between
- * cmd, PowerShell, and bash.
+ * Reads the server's API key from the environment or .env and gives it to the Inspector as the
+ * required `magiclane-api-key` header (the HTTP server accepts the same MAGICLANE_API_KEY it was
+ * started with, in that header or as `Authorization: Bearer`). The key is not put on the command
+ * line as a --header, where other users of the computer could read it (`ps`): the address and
+ * the header go into a session config file only this user can read, passed with --config and
+ * deleted when the Inspector ends.
  *
- * Modes:
- *   (default) UI mode  - opens the browser UI. NOTE: the Inspector proxy does
- *                        NOT apply --header in UI mode, so you must set the
- *                        auth header once in the sidebar (see the printed hint).
- *   --cli              - CLI mode. Here --header IS honored, so the request is
- *                        fully authenticated with no manual step. Append e.g.
- *                        `--method tools/list` or `--method tools/call ...`.
+ * Usage:
+ *   node scripts/inspect-http.mjs                     # browser UI
+ *   node scripts/inspect-http.mjs --cli --method tools/list
  *
  * Optional env overrides:
  *   MCP_HTTP_URL   full MCP endpoint URL (default http://127.0.0.1:3000/mcp)
  */
 import 'dotenv/config';
-import { spawn } from 'node:child_process';
+import { HTTP_SERVER_NAME, requireNode, runInspector, splitMode, writePrivateHttpConfig } from './inspector.mjs';
 
-const apiKey = process.env.MAGICLANE_API_KEY;
-if (!apiKey) {
+const TAG = 'inspect:http';
+requireNode(TAG);
+
+const source = 'MAGICLANE_API_KEY';
+const key = process.env[source];
+if (!key) {
   console.error(
-    '[inspect:http] MAGICLANE_API_KEY is not set. Add it to a .env file in the project root ' +
-      '(MAGICLANE_API_KEY=your_key) or export it in your shell before launching.'
+    `[${TAG}] MAGICLANE_API_KEY is not set. Add it to a .env file in the project root ` +
+      '(MAGICLANE_API_KEY=...) or set it in your shell before launching.'
   );
   process.exit(1);
 }
 
 const url = process.env.MCP_HTTP_URL ?? 'http://127.0.0.1:3000/mcp';
-const extra = process.argv.slice(2);
-const isCli = extra.includes('--cli');
+const { mode, rest } = splitMode(process.argv.slice(2));
 
-// Double quotes around the header value group it correctly on both cmd and
-// bash. API keys are JWTs (base64url + dots), so they contain no spaces or
-// quotes that would need further escaping.
-const headerArg = `--header "magiclane-api-key: ${apiKey}"`;
+const config = writePrivateHttpConfig(url, key);
+// Quoted: the temporary folder's path may have spaces.
+// The web UI lists every server of the file and says that --server has no effect there.
+const pick = mode === '--web' ? [] : [`--server ${HTTP_SERVER_NAME}`];
+const args = [`--config "${config.path}"`, ...pick, ...rest];
 
-let command;
-if (isCli) {
-  // CLI mode: URL is positional and --header is applied to the connection.
-  const rest = extra.filter((a) => a !== '--cli');
-  command = ['npx -y @modelcontextprotocol/inspector --cli', url, '--transport http', headerArg, ...rest].join(' ');
-} else {
-  // UI mode: --header is ignored by the proxy; auth must be set in the sidebar.
-  console.log('[inspect:http] UI mode — set Authentication in the sidebar before connecting:');
-  console.log('[inspect:http]   Header Name : magiclane-api-key');
-  console.log('[inspect:http]   Value       : <your MAGICLANE_API_KEY>');
-  console.log('[inspect:http] (For a no-click check, use the :cli scripts instead.)');
-  command = ['npx -y @modelcontextprotocol/inspector --transport http --server-url', url, ...extra].join(' ');
+if (mode !== '--cli') {
+  console.log(`[${TAG}] If the UI does not connect, check Authentication in the sidebar:`);
+  console.log(`[${TAG}]   Header Name : magiclane-api-key`);
+  console.log(`[${TAG}]   Value       : <your ${source}>`);
 }
-
-const child = spawn(command, { stdio: 'inherit', shell: true });
-child.on('exit', (code) => process.exit(code ?? 0));
-child.on('error', (err) => {
-  console.error(`[inspect:http] Failed to launch inspector: ${err.message}`);
-  process.exit(1);
-});
+runInspector(TAG, mode, args, config.remove);

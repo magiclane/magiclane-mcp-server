@@ -7,12 +7,14 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 ### Core Capabilities
 
 - **Location Search**: Find addresses, POIs, and geographic coordinates with fuzzy matching and contextual understanding
-- **Route Planning**: Generate optimized routes for multiple transport modes (car, bicycle, foot, public transport)
+- **Route Planning**: Generate optimized routes for multiple transport modes (car, truck, bicycle, foot, public transport), with alternatives, EV charging stops and the route line as points or a polyline
 - **Multi-Stop Optimization**: Find points of interest along calculated routes and efficient multi-destination journeys
 - **Contextual POI Discovery**: Discover relevant points of interest with intelligent filtering and category-based search
 - **Accessibility Analysis**: Create isochrone maps for reachability and catchment area analysis
 - **Reverse Geocoding**: Convert coordinates to detailed address information
 - **Round Trip Planning**: Generate circular routes starting and ending at the same location
+- **Distance Matrix**: Road distances and travel times between every pair of up to 25 locations
+- **Weather**: Current weather, hourly and daily forecasts, and the weather along a route, with official warnings
 - **Geofence Management**: Create and manage geographic boundaries for asset monitoring and location-based services
 - **Renderer Visualization**: Generate visual map images of calculated routes, isochrones, and static maps
 - **Interactive Map**: Display live vector-tile maps with location, route, isochrone, round trip, search result, geofence, and custom coordinate-path overlays directly inside the conversation
@@ -40,21 +42,25 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |   |   +-- constants.ts              # API endpoints, HTTP/retry, and tool default constants
 |   |-- tools/                        # MCP tool implementations
 |   |   |-- base-tool.ts              # Abstract base class for all tools
+|   |   |-- index.ts                  # createTools(): the tool list both servers register
 |   |   +-- *-tool.ts                 # One class per tool (location-search, route-planner, isochrone,
-|   |                                 #   round-trip, reverse-geocode, geofence, map-render, interactive-map)
+|   |                                 #   round-trip, reverse-geocode, geofence-manager, distance-matrix,
+|   |                                 #   weather, static-map-render, interactive-map)
 |   |-- schemas/                      # Zod request/response validation schemas
 |   |   +-- *-parameters.ts           # Schema + inferred types for each tool/service
 |   |-- services/                     # Business logic layer
 |   |   |-- geofence.ts               # Geofence management operations
 |   |   |-- interactive-map.ts        # Interactive map overlay resolution
 |   |   |-- isochrone.ts              # Accessibility analysis
+|   |   |-- matrix.ts                 # Distance and travel-time matrix
 |   |   |-- reverse-geocode.ts        # Reverse geocoding functionality
 |   |   |-- round-trip.ts             # Circular route generation
 |   |   |-- routing.ts                # Route planning and optimization
 |   |   |-- search-along-route.ts     # POI discovery along routes
 |   |   |-- search.ts                 # Location search functionality
 |   |   |-- static-map-render.ts      # Visual map image generation
-|   |   +-- stop-optimization.ts      # Multi-stop route optimization
+|   |   |-- stop-optimization.ts      # Multi-stop route optimization
+|   |   +-- weather.ts                # Current weather, forecasts and weather along a route
 |   |-- apps/                         # MCP Apps (inline UI) resources
 |   |   +-- interactive-map-html.ts   # MapLibre GL JS interactive-map HTML template
 |   |-- types/
@@ -64,8 +70,11 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |       |-- requests.ts               # HTTP client using native fetch (auth, timeout, JSON/binary helpers)
 |       |-- logger.ts                 # stderr logger; info/warn/debug gated by VERBOSE, errors always logged
 |       |-- create-ui-resource.ts     # MCP Apps UI resource helper
+|       |-- entry-point.ts            # Detects whether a module is the process entry point
 |       |-- polyline.ts               # Encoded-polyline helpers
-|       +-- routing-type.ts           # Routing-type sanitization
+|       |-- routing-type.ts           # Routing-type sanitization
+|       |-- strip-descriptions.ts     # Publishes nested output schemas without field descriptions
+|       +-- vehicle-payload.ts        # Vehicle / EV block of routing and isochrone requests
 |-- test/                             # Vitest test suite (mirrors src/)
 |   |-- integration/                  # Integration tests
 |   |-- config/                       # Config/env tests
@@ -73,6 +82,8 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 |   |-- services/                     # Service tests
 |   |-- tools/                        # Tool tests
 |   |-- apps/                         # UI app tests
+|   |-- scripts/                      # Release, changelog and packaging script tests
+|   |-- types/                        # Type-guard tests
 |   +-- utils/                        # Utility tests
 |-- dist/                             # Build output (ESM bundles + type declarations)
 |-- coverage/                         # Test coverage reports
@@ -105,7 +116,7 @@ The **MagicLane MCP Server** is a TypeScript-based Model Context Protocol (MCP) 
 - Prefer single quotes for strings (except when avoiding escaping)
 - Use trailing commas in multiline objects and arrays
 - Eliminate unused variables and imports
-- Limit line length to 100 characters for readability
+- Limit line length to 120 characters (Prettier `printWidth`)
 
 #### Naming Conventions
 
@@ -170,6 +181,9 @@ npm run watch
 # Clean build directory
 npm run clean
 
+# Also remove node_modules, the git hooks and release leftovers (never .env); run npm ci after
+npm run clean:deep
+
 # Type checking without building
 npm run type-check
 
@@ -204,6 +218,29 @@ node dist/map-server.esm.js
 npm run type-check
 ```
 
+### Release (maintainers)
+
+Changes wait under `## [Unreleased]` in CHANGELOG.md while they are developed. To prepare a release, set the
+version and rename that heading to `## [<version>] - <release day>`: `npm run release` refuses any `## [Unreleased]`
+heading, even an empty one.
+
+```bash
+# Set the version in package.json and package-lock.json, then in manifest.json
+npm version <version> --no-git-tag-version
+npm run sync:manifest
+
+# From a clean checkout, with the CHANGELOG.md entry for the version dated today:
+# checks, builds, starts both bundles and packs the npm tarball; publishes nothing
+npm run release
+
+# Then publish the tarball it checked (npm publish in the project folder is refused)
+npm login
+npm publish magiclane-mcp-server-<version>.tgz
+```
+
+Then create a GitHub release `v<version>` from the same commit: the Build MCPB workflow
+(`.github/workflows/build-mcpb.yml`) builds the Claude Desktop extension (`.mcpb`) and attaches it to the release.
+
 ## Development Patterns & Testing instructions
 
 ### Architecture Overview
@@ -212,7 +249,7 @@ The MagicLane MCP Server follows a modular architecture with clear separation be
 
 - **MCP Server Class**: Handles tool registration and request routing
 - **Tool Layer**: Abstract BaseTool class extended by concrete tools implementations
-- **Service Layer**: Business logic for geospatial operations (search, routing, isochrone)
+- **Service Layer**: Business logic for geospatial operations (search, routing, isochrone, matrix, geofence, weather, maps)
 - **Schema Layer**: Zod validation schemas for type safety and input validation
 - **Utility Layer**: `fetch`-based HTTP client (auth, timeout), VERBOSE-gated logger, and shared functionality
 
@@ -229,22 +266,11 @@ The server uses a class-based architecture with centralized tool registration:
  */
 export class MapServer {
   private server: McpServer;
-  private tools = [
-    new MapRenderTool(),
-    new RoutePlannerTool(),
-    new RoundTripTool(),
-    new IsochroneTool(),
-    new ReverseGeocodeTool(),
-    new GeofenceTool(),
-    new LocationSearchTool(),
-    new InteractiveMapTool(),
-  ];
+  // The ten tools come from createTools() in src/tools/index.ts, which the HTTP server uses too.
+  private tools = createTools({ saveMapHtml: true });
 
   constructor() {
-    this.server = new McpServer({
-      name: NAME,
-      version: VERSION,
-    });
+    this.server = new McpServer({ name: NAME, version: VERSION }, { capabilities: { tools: {}, logging: {} } });
     this.setupToolHandlers();
   }
 
@@ -288,8 +314,12 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
   /** Zod schema for input validation (passed via the constructor) */
   readonly inputSchema: InputSchema;
 
+  /** Zod schema of the structured output; published to clients and checked on every result */
+  readonly outputSchema?: OutputSchema;
+
   constructor(params: { inputSchema: InputSchema; outputSchema?: OutputSchema }) {
     this.inputSchema = params.inputSchema;
+    this.outputSchema = params.outputSchema;
   }
 
   /**
@@ -311,6 +341,8 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
         title: this.annotations.title,
         description: this.description,
         inputSchema: (this.inputSchema as unknown as z.ZodObject<any>).shape,
+        // The schema itself, not its shape, so object options (strict / strip) are kept
+        ...(this.outputSchema && { outputSchema: this.outputSchema }),
         annotations: this.annotations,
       },
       async (args: any, extra: any) => {
@@ -332,6 +364,11 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
     return {
       content: [{ type: 'text', text: JSON.stringify(data) }],
     };
+  }
+
+  /** Helper to create a text response plus structuredContent checked against the output schema */
+  protected structuredResponse(structured: z.infer<OutputSchema>, text: unknown = structured): CallToolResult {
+    return { ...this.textResponse(text), structuredContent: this.validateOutput(structured) };
   }
 
   /** Helper to create an error response (marks the result with isError: true) */
@@ -359,7 +396,7 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
  * Location search tool implementation
  * Extends abstract BaseTool class for consistent structure
  */
-export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> {
+export class LocationSearchTool extends BaseTool<typeof LocationSearchParametersSchema, typeof WaypointResultsSchema> {
   readonly name = 'location_search';
   readonly description = 'Search for locations, places, and points of interest ...';
   readonly annotations = {
@@ -369,14 +406,15 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
   };
 
   constructor() {
-    super({ inputSchema: SearchParametersSchema });
+    super({ inputSchema: LocationSearchParametersSchema, outputSchema: WaypointResultsSchema });
   }
 
   async run(rawInput: unknown): Promise<CallToolResult> {
     const input = rawInput as SearchParameters;
     const searchResponse = await getSearchContent(input);
     if (isErrorResponse(searchResponse)) return this.errorResponse(searchResponse);
-    return this.textResponse(searchResponse);
+    // structuredContent must match the output schema; the text block stays the plain list
+    return this.structuredResponse({ results: searchResponse }, searchResponse);
   }
 }
 ```
@@ -398,12 +436,12 @@ export const SearchParametersSchema = z.object({
     you MUST set target to 'pois' AND provide at least one poi_category."
   ),
 
-  poi_categories: z.array(PoiCategoriesType).optional().describe(
-    "List of POI categories matching the 'text' keyword. \
-    Valid categories: 'gas_stations', 'parking', 'food&drink', 'accommodation', \
-    'medical_services', 'shopping', 'car_services', 'public_transport', \
-    'education', 'entertainment', 'public_services', 'geographic_area', 'business', \
-    'sightseeing', 'religious_places', 'sports', etc."
+  // location_search publishes every category of the Search API as an enum; the tools that
+  // only resolve a place name accept the same values as a plain string (see poiCategoriesField).
+  poi_categories: z.array(PoiCategoriesType).max(25).optional().describe(
+    'POI category filters. REQUIRED when target="pois"; ignored otherwise. \
+    Broad categories such as "gas_stations", "parking", "food&drink", "accommodation", \
+    or detailed ones such as "pharmacy", "bakery", "car_park".'
   ),
 
   reference_location: ReferenceLocationSchema.describe(
@@ -411,7 +449,7 @@ export const SearchParametersSchema = z.object({
     or 'location_text' (city/region/country name)."
   ),
 
-  locale: z.string().default('en').describe("ISO 3166-1 language code (default 'en')"),
+  locale: z.string().default('en').describe('ISO 639-2 / ISO 639-3 language code (default "en")'),
 
   limit: z.number().int().positive().default(5).describe(
     'Maximum number of results to return (default: 5). \
@@ -447,26 +485,36 @@ describe('LocationSearchTool', () => {
 
   it('should search for locations successfully', async () => {
     // Arrange
-    const mockResponse = { results: [{ name: 'Paris', coordinates: [2.35, 48.85] }] };
-    vi.spyOn(searchService, 'getSearchContent').mockResolvedValue(mockResponse);
+    const places = [{ name: 'Paris', coordinates: [2.35, 48.85] as [number, number] }];
+    vi.spyOn(searchService, 'getSearchContent').mockResolvedValue(places);
 
     // Act
-    const result = await tool['execute']({ text: 'Paris', reference_location: 'France' });
+    const result = await (tool as any).run({
+      text: 'Paris',
+      target: 'cities',
+      reference_location: { location_text: 'France' },
+    });
 
     // Assert
-    expect(result.content[0].type).toBe('text');
-    expect(JSON.parse(result.content[0].text)).toEqual(mockResponse);
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toEqual(places);
+    expect(result.structuredContent).toEqual({ results: places });
   });
 
   it('should handle search errors gracefully', async () => {
     // Arrange
-    vi.spyOn(searchService, 'getSearchContent').mockRejectedValue(new Error('API error'));
+    vi.spyOn(searchService, 'getSearchContent').mockResolvedValue({ error: 'No results found', status_code: 404 });
 
     // Act
-    const result = await tool['execute']({ text: 'Invalid', reference_location: 'Unknown' });
+    const result = await (tool as any).run({
+      text: 'Nowhere',
+      target: 'cities',
+      reference_location: { location_text: 'Unknown' },
+    });
 
     // Assert
-    expect(result.content[0].text).toContain('Error');
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('No results found');
   });
 });
 ```

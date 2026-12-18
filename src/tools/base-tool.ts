@@ -6,7 +6,7 @@
 import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations, CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 import type { z } from 'zod';
 
 /**
@@ -19,7 +19,7 @@ import type { z } from 'zod';
  * @template InputSchema - Zod schema type for input validation
  * @template OutputSchema - Zod schema type for output validation (optional)
  */
-export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema extends ZodTypeAny = ZodTypeAny> {
+export abstract class BaseTool<InputSchema extends ZodType, OutputSchema extends ZodType = ZodType> {
   /** Unique tool identifier used for MCP protocol registration */
   abstract readonly name: string;
 
@@ -71,11 +71,9 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
       annotations: this.annotations,
     };
 
-    // Add outputSchema if provided
+    // Pass the schema itself, not its shape, so object options (e.g. strict / strip) are kept.
     if (this.outputSchema) {
-      config.outputSchema =
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (this.outputSchema as unknown as z.ZodObject<any>).shape;
+      config.outputSchema = this.outputSchema;
     }
 
     return server.registerTool(
@@ -168,6 +166,21 @@ export abstract class BaseTool<InputSchema extends ZodTypeAny, OutputSchema exte
     return {
       content: [{ type: 'text', text: JSON.stringify(data) }],
     };
+  }
+
+  /**
+   * Helper to create a response for a tool that declares an output schema.
+   *
+   * Returns the data as `structuredContent`, parsed through the output schema so fields the
+   * schema does not declare are dropped (the published schema forbids them), together with a
+   * JSON text block for clients that read only text.
+   *
+   * @param {z.infer<OutputSchema>} structured - Data matching the tool's output schema
+   * @param {unknown} text - Data to serialize as the text block (default: the structured data)
+   * @returns {CallToolResult} CallToolResult with text content and structured content
+   */
+  protected structuredResponse(structured: z.infer<OutputSchema>, text: unknown = structured): CallToolResult {
+    return { ...this.textResponse(text), structuredContent: this.validateOutput(structured) };
   }
 
   /**

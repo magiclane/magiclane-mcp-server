@@ -63,6 +63,22 @@ export default [
     },
   },
 
+  // Type-aware rules. They need the TypeScript program, so they run only on the files
+  // that tsconfig.test.json includes (src and test).
+  {
+    files: ['src/**/*.ts', 'test/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        project: './tsconfig.test.json',
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      // Reports every use of an API marked @deprecated (zod, the MCP SDK, Express, Node).
+      '@typescript-eslint/no-deprecated': 'error',
+    },
+  },
+
   {
     files: ['**/*.test.ts', '**/*.spec.ts', '**/test/**/*.ts', '**/tests/**/*.ts'],
     rules: {

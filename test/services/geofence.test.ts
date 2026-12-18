@@ -10,6 +10,7 @@ import {
   updateGeofence,
   deleteGeofence,
   checkPointsInGeofences,
+  searchGeofences,
 } from '../../src/services/geofence.js';
 import type {
   CreateGeofenceParameters,
@@ -627,13 +628,12 @@ describe('getGeofenceAreas', () => {
       expect((result as ErrorResponse).status_code).toBe(500);
     });
 
-    it('should return error when features is an empty array', async () => {
+    it('should answer 404 naming the IDs when no geofence matches them', async () => {
       fetchMock.mockResolvedValueOnce({ features: [] });
 
-      const result = await getGeofenceAreas({ geofence_ids: ['g1'] });
+      const result = await getGeofenceAreas({ geofence_ids: ['g1', 'g2'] });
 
-      expect(isError(result)).toBe(true);
-      expect((result as ErrorResponse).error).toBe('Invalid response format from geofence listing');
+      expect(result).toEqual({ error: 'No geofence found with the ID(s): g1, g2', status_code: 404 });
     });
 
     it('should return error when features field is missing', async () => {
@@ -671,7 +671,6 @@ describe('getGeofenceAreas', () => {
       });
 
       expect(fetchMock).toHaveBeenCalledWith(API_ENDPOINTS.GEOFENCE.GET_AREA_BY_KEY, {
-        p_geofence_ids: ['z'],
         p_min_latitude: 10,
         p_min_longitude: 20,
         p_max_latitude: 30,
@@ -741,7 +740,7 @@ describe('getGeofenceAreas', () => {
     it('should return proximity areas on success', async () => {
       coordinateMock.mockResolvedValueOnce([2.35, 48.85]);
       const areas: GeofenceProximityAreas[] = [
-        { id: 'p1', name: 'Near', contains_point: true, distance_to_border: 0 },
+        { id: 'prox_1', name: 'Near', contains_point: true, distance_to_border: 0 },
         { id: 'p2', name: 'Far', contains_point: false, distance_to_border: 800 },
       ];
       fetchMock.mockResolvedValueOnce(areas);
@@ -749,7 +748,8 @@ describe('getGeofenceAreas', () => {
       const result = await getGeofenceAreas(proximityParams());
 
       expect(isError(result)).toBe(false);
-      expect(result).toEqual(areas);
+      // The API takes no ID list for a proximity search: the result is narrowed to the IDs asked for.
+      expect(result).toEqual([areas[0]]);
     });
 
     it('should map parameters to correct payload fields', async () => {
@@ -761,7 +761,6 @@ describe('getGeofenceAreas', () => {
 
       expect(fetchMock).toHaveBeenCalledWith(API_ENDPOINTS.GEOFENCE.GET_PROXIMITY_AREAS, {
         p_location: [11.11, 22.22],
-        p_geofence_ids: ['prox_1'],
         p_distance_tolerance_m: 3000,
         p_limit_count: 10,
       });
@@ -840,11 +839,16 @@ describe('updateGeofence', () => {
       keywords: ['tag1', 'tag2'],
     });
 
-    expect(fetchMock).toHaveBeenCalledWith(API_ENDPOINTS.GEOFENCE.UPDATE_AREA, {
-      p_id: 'geo_k',
-      p_name: 'Updated',
-      p_keywords: ['tag1', 'tag2'],
-    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      API_ENDPOINTS.GEOFENCE.UPDATE_AREA,
+      {
+        p_id: 'geo_k',
+        p_name: 'Updated',
+        p_keywords: ['tag1', 'tag2'],
+      },
+      undefined,
+      'PUT'
+    );
   });
 
   it('should handle update with only name (no keywords)', async () => {
@@ -925,7 +929,7 @@ describe('deleteGeofence', () => {
     const result = await deleteGeofence({ geofence_ids: ['del_1'] });
 
     expect(isError(result)).toBe(false);
-    expect(result).toEqual({ success: true, message: 'Geofences deleted successfully' });
+    expect(result).toEqual({ success: true, message: 'Geofences deleted successfully', deleted: [] });
   });
 
   it('should send geofence IDs in payload', async () => {
@@ -933,9 +937,30 @@ describe('deleteGeofence', () => {
 
     await deleteGeofence({ geofence_ids: ['a', 'b', 'c'] });
 
-    expect(fetchMock).toHaveBeenCalledWith(API_ENDPOINTS.GEOFENCE.DELETE_AREAS, {
-      geofence_ids: ['a', 'b', 'c'],
+    expect(fetchMock).toHaveBeenCalledWith(
+      API_ENDPOINTS.GEOFENCE.DELETE_AREAS,
+      { p_ids: ['a', 'b', 'c'] },
+      undefined,
+      'DELETE'
+    );
+  });
+
+  it('names what it looked for when the API finds nothing to delete', async () => {
+    const notFound = { error: 'HTTP error: 404 Not Found', status_code: 404 };
+    fetchMock.mockResolvedValue(notFound);
+
+    expect(await deleteGeofence({ geofence_ids: ['a', 'b'] })).toEqual({
+      error: 'No geofence found with the ID(s): a, b; nothing was deleted',
+      status_code: 404,
     });
+    expect(await deleteGeofence({ keywords: ['summer'] })).toEqual({
+      error: 'No geofence found with the keyword(s): summer; nothing was deleted',
+      status_code: 404,
+    });
+    expect(((await deleteGeofence({ geofence_ids: ['a'], keywords: ['k'] })) as ErrorResponse).error).toBe(
+      'No geofence found with the ID(s): a and the keyword(s): k; nothing was deleted'
+    );
+    fetchMock.mockReset();
   });
 
   it('should return wrapped error when API returns ErrorResponse', async () => {
@@ -1113,8 +1138,9 @@ describe('checkPointsInGeofences', () => {
     });
 
     expect(isError(result)).toBe(true);
-    expect((result as ErrorResponse).error).toBe('Invalid response format from geofence point check');
-    expect((result as ErrorResponse).status_code).toBe(500);
+    // An unknown ID is the caller's mistake: a 404 that names it, not a server fault.
+    expect((result as ErrorResponse).error).toBe('No geofence found with the ID(s): g1');
+    expect((result as ErrorResponse).status_code).toBe(404);
   });
 
   it('should return error when checked_geofences is missing from response', async () => {
@@ -1127,7 +1153,7 @@ describe('checkPointsInGeofences', () => {
     });
 
     expect(isError(result)).toBe(true);
-    expect((result as ErrorResponse).error).toBe('Invalid response format from geofence point check');
+    expect((result as ErrorResponse).error).toBe('No geofence found with the ID(s): g1');
   });
 
   it('should handle response with checked_geofences as undefined (via nullish coalescing)', async () => {
@@ -1140,6 +1166,147 @@ describe('checkPointsInGeofences', () => {
     });
 
     expect(isError(result)).toBe(true);
-    expect((result as ErrorResponse).error).toBe('Invalid response format from geofence point check');
+    expect((result as ErrorResponse).error).toBe('No geofence found with the ID(s): g1');
+  });
+});
+
+describe('Geofence keyword search, geometry update and keyword delete', () => {
+  const feature = (id: string) => ({ id, name: id, type: 'Feature', type_geofence: 'circle' }) as any;
+  const page = { total_entries: 3, offset_entries: 1, total_pages: 3, page_no: 2, entries_per_page: 1, has_more: true };
+
+  it('searches by keywords with paging, optionally inside a box', async () => {
+    const fetchMock = vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      data: { type: 'FeatureCollection', features: [feature('a'), feature('b')] },
+      page,
+    } as any);
+
+    const result = await searchGeofences({
+      keywords: ['warehouse'],
+      box_limited: { north: 46, south: 45, east: 26, west: 25 },
+      page: 2,
+      per_page: 1,
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(API_ENDPOINTS.GEOFENCE.GET_AREA_BY_KEY, {
+      p_keywords: ['warehouse'],
+      p_min_latitude: 45,
+      p_min_longitude: 25,
+      p_max_latitude: 46,
+      p_max_longitude: 26,
+      p_page_no: 2,
+      p_entries_per_page: 1,
+    });
+    expect(result).toEqual({ geofences: [feature('a'), feature('b')], page });
+  });
+
+  it('narrows a keyword search to the IDs asked for, and returns no paging when the API sends none', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      data: { type: 'FeatureCollection', features: [feature('a'), feature('b')] },
+    } as any);
+
+    expect(await searchGeofences({ keywords: ['warehouse'], geofence_ids: ['b'] })).toEqual({
+      geofences: [feature('b')],
+    });
+  });
+
+  it('passes the keywords of a proximity search and reports its errors', async () => {
+    vi.spyOn(search, 'getCoordinateLocation').mockResolvedValue([25.6, 45.65]);
+    const fetchMock = vi
+      .spyOn(requests, 'fetchApiResponse')
+      .mockResolvedValueOnce([{ id: 'p', name: 'P', contains_point: true, distance_to_border: 5 }] as any)
+      .mockResolvedValueOnce({ error: 'down', status_code: 503 } as any);
+    const parameters = {
+      keywords: ['parking'],
+      proximity_area: {
+        reference_point: { coordinates: { longitude: 25.6, latitude: 45.65 } },
+        distance: 500,
+        limit: 3,
+      },
+    };
+
+    expect(await searchGeofences(parameters)).toEqual({
+      geofences: [{ id: 'p', name: 'P', contains_point: true, distance_to_border: 5 }],
+    });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ p_keywords: ['parking'], p_distance_tolerance_m: 500 });
+    expect(await searchGeofences(parameters)).toMatchObject({ status_code: 503 });
+  });
+
+  it('reports a failed keyword search and a failed read by ID', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ error: 'down', status_code: 503 } as any);
+
+    expect(await searchGeofences({ keywords: ['x'] })).toMatchObject({ status_code: 503 });
+    expect(await searchGeofences({ geofence_ids: ['x'] })).toMatchObject({ status_code: 503 });
+    // Without any filter (the input schema refuses it) the read is by an empty ID list.
+    expect(await searchGeofences({})).toMatchObject({ status_code: 503 });
+  });
+
+  it('updates the properties and the geometry with PUT', async () => {
+    vi.spyOn(search, 'getCoordinateLocation').mockResolvedValue([25.61, 45.66]);
+    const fetchMock = vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ id: 'gf', error: '' } as any);
+
+    const result = await updateGeofence({
+      geofence_id: 'gf',
+      properties: { owner: 'ops' },
+      geojson_type: 'circle',
+      geojson_area: { circle: { center: { coordinates: { longitude: 25.61, latitude: 45.66 } }, radius: 300 } },
+    } as any);
+
+    expect(result).toBe('gf');
+    expect(fetchMock).toHaveBeenCalledWith(
+      API_ENDPOINTS.GEOFENCE.UPDATE_AREA,
+      {
+        p_id: 'gf',
+        p_properties: { owner: 'ops' },
+        p_type: 'circle',
+        p_geojson: {
+          type: 'circle',
+          coordinates: [
+            [
+              [25.61, 45.66],
+              [300, 300],
+            ],
+          ],
+        },
+      },
+      undefined,
+      'PUT'
+    );
+  });
+
+  it('refuses half a geometry, an unresolved center and an update the API reports as failed', async () => {
+    const fetchMock = vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ id: 'gf', error: 'Not found' } as any);
+
+    expect(await updateGeofence({ geofence_id: 'gf', geojson_type: 'circle' } as any)).toMatchObject({
+      status_code: 400,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    vi.spyOn(search, 'getCoordinateLocation').mockResolvedValue({ error: 'No such place', status_code: 404 } as any);
+    expect(
+      await updateGeofence({
+        geofence_id: 'gf',
+        geojson_type: 'circle',
+        geojson_area: { circle: { center: { location: { text: 'nowhere' } }, radius: 10 } },
+      } as any)
+    ).toMatchObject({ status_code: 404 });
+
+    expect(await updateGeofence({ geofence_id: 'gf', name: 'x' })).toEqual({
+      error: 'Failed to update geofence gf: Not found',
+      status_code: 500,
+    });
+  });
+
+  it('deletes by keywords with DELETE and returns the deleted IDs', async () => {
+    const fetchMock = vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ deleted: ['a', 'b'] } as any);
+
+    const result = await deleteGeofence({ keywords: ['deprecated'] });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      API_ENDPOINTS.GEOFENCE.DELETE_AREAS,
+      { p_keywords: ['deprecated'] },
+      undefined,
+      'DELETE'
+    );
+    expect(result).toEqual({ success: true, message: 'Deleted 2 geofence(s): a, b', deleted: ['a', 'b'] });
   });
 });

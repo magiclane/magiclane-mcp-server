@@ -1,7 +1,7 @@
 import { TransportType, RoutingType, AvoidableFeature, ProfilePreference } from '../types/enums.js';
 import { WaypointLocationSchema } from './waypoints-parameters.js';
-import { VehicleSpecSchema } from './vehicle-parameters.js';
-import { ROUND_TRIP_DEFAULTS, ROUTING_DEFAULTS } from '../config/constants.js';
+import { RoundTripVehicleSpecSchema } from './vehicle-parameters.js';
+import { ROUND_TRIP_DEFAULTS, ROUTING_DEFAULTS, INPUT_LIMITS } from '../config/constants.js';
 import { z } from 'zod';
 
 /**
@@ -9,25 +9,29 @@ import { z } from 'zod';
  *
  * Validates and structures parameters needed to plan a loop that starts AND ends
  * at the same point, including transport mode, cost model (`type`), departure
- * location, loop range, road-feature filters, alternative-route count, terrain
- * profile flag, departure time, randomization seed, locale, an optional top-level
- * sub-`profile`, and an optional full `vehicle` spec (dimensions, fuel, EV settings)
- * for restriction- and energy-aware loops.
+ * location, loop range, road-feature filters, the `terrain` flag (accepted, not used
+ * yet), departure time, randomization seed, locale, an optional top-level
+ * sub-`profile`, and an optional `vehicle` spec (dimensions, weight, fuel, profile)
+ * for restriction-aware loops.
  *
  * Cross-field rules enforced via description text (the underlying engine validates them):
  *  - `type="economic"` is valid ONLY when `transport="bike"` AND `vehicle.profile`
  *    is a pedelec/spedelec eBike variant (e.g. `"city_pedelec"`).
  *  - `type="scenic"` is valid ONLY for motorized transports (car, truck/lorry);
  *    for bike, pedestrian, and public it is silently coerced to `fastest`.
- *  - `vehicle` is required for trucks (dimensions/weight) and for electric vehicles
- *    (`vehicle.fuel="electric"` plus a `vehicle.ev` block).
+ *  - `vehicle` is required for trucks (dimensions/weight). Electric cars and trucks are
+ *    not offered: the Routing API rejects an electric round trip.
  *  - When both top-level `profile` and `vehicle.profile` are set, `vehicle.profile` wins.
  */
 export const RoundTripParametersSchema = z.object({
-  transport: TransportType.default(ROUND_TRIP_DEFAULTS.TRANSPORT).describe(
-    'Transport mode for the round trip. Exactly one of: ' +
-      '"car", "lorry"/"truck", "pedestrian", "bike" (default for leisure loops), "public".'
-  ),
+  // The Routing API answers a public transport round trip with 400 "Invalid input".
+  transport: TransportType.exclude(['public'])
+    .default(ROUND_TRIP_DEFAULTS.TRANSPORT)
+    .describe(
+      'Transport mode for the round trip. Exactly one of: ' +
+        '"car", "lorry"/"truck", "pedestrian", "bike" (default for leisure loops). ' +
+        'Public transport is not supported for round trips.'
+    ),
 
   type: RoutingType.default(ROUND_TRIP_DEFAULTS.TYPE).describe(
     'Optimization objective and units for `range`. Exactly one of: ' +
@@ -47,10 +51,11 @@ export const RoundTripParametersSchema = z.object({
 
   avoid: z
     .array(AvoidableFeature)
+    .max(INPUT_LIMITS.MAX_LIST_VALUES)
     .default(ROUTING_DEFAULTS.AVOID as [])
     .describe(
       'Road features to exclude. Array of zero or more of: ' +
-        '"highway", "toll", "ferry", "unpaved", "turnaround", "traffic", "roadblocks". ' +
+        '"highway", "toll", "ferry", "unpaved", "turnaround", "traffic", "roadblocks", "immutable_roadblocks". ' +
         'Empty array (default) means avoid nothing.'
     ),
 
@@ -58,8 +63,8 @@ export const RoundTripParametersSchema = z.object({
     .boolean()
     .default(ROUND_TRIP_DEFAULTS.TERRAIN)
     .describe(
-      'When true, include an elevation/terrain profile alongside the route geometry. Default false. ' +
-        'Enable for hiking/cycling routes where elevation matters.'
+      'Reserved: accepted for compatibility, but it currently has NO effect. The result carries no ' +
+        'elevation or terrain profile. Default false.'
     ),
 
   range: z
@@ -102,10 +107,10 @@ export const RoundTripParametersSchema = z.object({
       'Shortcut for `vehicle.profile`; if both are set, `vehicle.profile` takes precedence.'
   ),
 
-  vehicle: VehicleSpecSchema.optional().describe(
-    'Vehicle profile used to apply road restrictions and energy modelling to the loop. ' +
+  vehicle: RoundTripVehicleSpecSchema.optional().describe(
+    'Vehicle profile used to apply road restrictions to the loop. ' +
       'REQUIRED for transport="truck"/"lorry" (dimensions/weight to avoid restricted roads). ' +
-      'REQUIRED for electric vehicles (set `vehicle.fuel="electric"` and `vehicle.ev` for range-aware loops). ' +
+      'Electric cars and trucks are NOT supported for round trips (use the `route_planner` tool for an EV trip). ' +
       'REQUIRED for bike with type="economic" — set `vehicle.profile` to a pedelec/spedelec eBike variant. ' +
       'OPTIONAL for car/regular-bike/pedestrian — defaults apply when omitted. ' +
       'When `vehicle.profile` is set it overrides the top-level `profile` field.'

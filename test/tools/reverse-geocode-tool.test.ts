@@ -34,11 +34,11 @@ describe('ReverseGeocodeTool', () => {
           description: 'Via dei Fori Imperiali, Rome, Metropolitan City of Rome, Lazio, Italy',
           coordinates: [12.4858, 41.8919] as [number, number],
           address: {
-            street_name: 'Via dei Fori Imperiali',
+            'street name': 'Via dei Fori Imperiali',
             city: 'Rome',
             state: 'Lazio',
             country: 'Italy',
-            postal_code: '00186',
+            'postal code': '00186',
           },
         },
       ];

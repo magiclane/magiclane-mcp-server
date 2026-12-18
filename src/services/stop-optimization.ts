@@ -110,6 +110,10 @@ export async function orderStopsViaVRPOptimization(
   const endPoint = fixedWaypoints[fixedWaypoints.length - 1];
   const payload = buildVrpPayload(startingPoint, endPoint);
 
+  // Every order, by order id: the discovered POIs, then the mandatory intermediate waypoints.
+  // A copy, so the caller's array is left as it was.
+  const ordered: WaypointResponse[] = [...foundPOIs];
+
   // Add discovered elements as VRP orders
   let orderId = 0;
   for (const element of foundPOIs) {
@@ -120,7 +124,7 @@ export async function orderStopsViaVRPOptimization(
   // Add intermediate waypoints as mandatory orders
   for (let i = 1; i < fixedWaypoints.length - 1; i++) {
     const waypointOrder = convertWaypointToVrpOrder(fixedWaypoints[i], orderId++);
-    foundPOIs.push(fixedWaypoints[i]);
+    ordered.push(fixedWaypoints[i]);
     payload.orders.push(waypointOrder);
   }
 
@@ -155,6 +159,16 @@ export async function orderStopsViaVRPOptimization(
     optimizationStatus = currentStatus as StopOptimizationResponse;
   }
 
+  // A finished request is not necessarily a solved one: since API 1.4.0 a request that ends with
+  // an error also has status 2, with `failed: true` and the reason in `message`.
+  if (optimizationStatus.failed || optimizationStatus.status === 3) {
+    const reason = optimizationStatus.failed ? 'failed' : 'was cancelled';
+    return createErrorResponse(
+      `VRP optimization ${reason}${optimizationStatus.message ? `: ${optimizationStatus.message}` : ''}`,
+      502
+    );
+  }
+
   const result = await fetchGetApiResponse<VRPSolutionResult>(
     `${API_ENDPOINTS.FLEET_MANAGEMENT.OPTIMIZE}/${optimizationStatus.solutionId}/solution`
   );
@@ -171,10 +185,10 @@ export async function orderStopsViaVRPOptimization(
   const optimizedWaypoints: WaypointResponse[] = resultData.routes[0].orders.map(({ alias, location, customData }) => ({
     name: alias,
     coordinates: [location[1], location[0]] as Coordinates, // Convert back to object format
-    description: foundPOIs[Number(customData)]?.description ?? WAYPOINT_DEFAULTS.DESCRIPTION,
-    address: foundPOIs[Number(customData)]?.address ?? WAYPOINT_DEFAULTS.ADDRESS,
-    contact: foundPOIs[Number(customData)]?.contact,
-    native_name: foundPOIs[Number(customData)]?.native_name ?? WAYPOINT_DEFAULTS.NATIVE_NAME,
+    description: ordered[Number(customData)]?.description ?? WAYPOINT_DEFAULTS.DESCRIPTION,
+    address: ordered[Number(customData)]?.address ?? WAYPOINT_DEFAULTS.ADDRESS,
+    contact: ordered[Number(customData)]?.contact,
+    native_name: ordered[Number(customData)]?.native_name ?? WAYPOINT_DEFAULTS.NATIVE_NAME,
   }));
 
   return optimizedWaypoints;

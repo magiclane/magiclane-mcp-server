@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ProfilePreference, FuelType } from '../types/enums.js';
-import { ROUTING_DEFAULTS, VEHICLE_LIMITS } from '../config/constants.js';
+import { ProfilePreference, FuelType, ChargerPortType, ChargeStopsBias } from '../types/enums.js';
+import { INPUT_LIMITS, ROUTING_DEFAULTS, VEHICLE_LIMITS } from '../config/constants.js';
 import { z } from 'zod';
 
 /**
@@ -23,7 +23,7 @@ export const EVParametersSchema = z.object({
     .describe(
       'Total usable battery capacity in WATT-HOURS (Wh) - NOT kWh. ' +
         'Range 100 Wh (e-bike) to 200000 Wh (200 kWh, large EV). ' +
-        'Example: a 60 kWh Tesla = 60000 Wh. Used to plan charging stops.'
+        'Example: a 60 kWh Tesla = 60000 Wh. Required with `consumption` and for energy isochrones.'
     ),
 
   departure_soc: z
@@ -77,31 +77,156 @@ export const EVParametersSchema = z.object({
     ),
 
   charger_ports: z
-    .array(z.string())
+    .array(ChargerPortType)
+    .max(INPUT_LIMITS.MAX_LIST_VALUES)
     .optional()
     .describe(
-      'List of EV charging connector types supported by the vehicle. ' +
-        'Only charging stations with at least one matching port will be considered during route planning. ' +
-        'Valid values: ' +
-        '"type1" (Type 1 / SAE J1772 AC), ' +
-        '"type2" (Type 2 / IEC 62196 AC), ' +
-        '"nacs" (North American Charging Standard / Tesla), ' +
-        '"ccs1" (Combined Charging System 1), ' +
-        '"ccs2" (Combined Charging System 2), ' +
-        '"chademo" (CHAdeMO DC), ' +
-        '"chaoji" (ChaoJi high-power DC), ' +
-        '"gbt_ac" (GB/T AC, China standard), ' +
-        '"gbt_dc" (GB/T DC, China standard). ' +
-        'Example: ["ccs2", "type2"] for a European EV with CCS2 fast-charging and Type 2 AC.'
+      'EV charging connector types the vehicle can use; REQUIRED for electric car/truck routes. ' +
+        'Only charging stations with at least one matching plug are used. Values: ' +
+        '"type1" (SAE J1772 AC), "type2" (IEC 62196 AC), "nacs" (Tesla), "ccs1", "ccs2", "chademo", ' +
+        '"chaoji", "gbt_ac", "gbt_dc" (China), "type3a", "type3c" (SCAME, Italy/France), ' +
+        '"iec60309_1p16" (blue CEE, single phase 16 A), "iec60309_3p16" / "iec60309_3p32" (red CEE, three phase ' +
+        '16/32 A), "domestic_ef" (French/Schuko socket), "domestic_h" (Israel socket). ' +
+        'Example: ["ccs2", "type2"] for a European EV.'
     ),
 
   range: z
     .number()
     .int()
     .min(VEHICLE_LIMITS.EV.MIN_RANGE_METERS)
+    .optional()
     .describe(
-      'Maximum driving range on a FULL battery, in METERS (not km). ' +
-        'Example: 400 km range = 400000. Used to decide when charging stops are needed.'
+      'Driving range on a FULL new battery, in METERS (not km). Example: 400 km range = 400000. ' +
+        'Used when `consumption` is not given (the consumption is then `batt_capacity` / `range`). ' +
+        'An electric vehicle needs `consumption` with `batt_capacity`, or `range`.'
+    ),
+
+  consumption: z
+    .number()
+    .int()
+    .min(VEHICLE_LIMITS.EV.CONSUMPTION_WH_PER_KM.MIN)
+    .max(VEHICLE_LIMITS.EV.CONSUMPTION_WH_PER_KM.MAX)
+    .optional()
+    .describe(
+      'Energy consumption in Wh/km at a steady 110 km/h on a flat road: the vehicle energy model. ' +
+        'Requires `batt_capacity`; replaces `range`. Example: 156 for a mid-size electric car.'
+    ),
+
+  battery_health: z
+    .number()
+    .gt(0)
+    .max(1)
+    .optional()
+    .describe('Battery health in (0, 1], default 1: scales the usable battery capacity, and the range with it.'),
+
+  outside_temperature: z
+    .number()
+    .min(VEHICLE_LIMITS.EV.TEMPERATURE_C.MIN)
+    .max(VEHICLE_LIMITS.EV.TEMPERATURE_C.MAX)
+    .optional()
+    .describe('Fixed outside temperature in °C for the whole trip, -60 to 60. Omit to use the weather forecast.'),
+
+  outside_temperature_fallback: z
+    .number()
+    .min(VEHICLE_LIMITS.EV.TEMPERATURE_C.MIN)
+    .max(VEHICLE_LIMITS.EV.TEMPERATURE_C.MAX)
+    .optional()
+    .describe('Temperature in °C used where the forecast gives none, -60 to 60 (API default 20).'),
+
+  heat_pump: z
+    .boolean()
+    .optional()
+    .describe('True when the vehicle heats with a heat pump instead of a resistive heater (less energy in the cold).'),
+
+  aux_power: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Constant extra electric load in W while driving (e.g. a fridge), on top of the consumption. Default 0.'),
+
+  preheated_at_departure: z
+    .boolean()
+    .optional()
+    .describe(
+      'True when the vehicle is already warm when it leaves (preconditioned or just driven): no warm-up energy.'
+    ),
+
+  charge: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Kilometers charged in one hour with the battery between 10% and 80% (sets the charging speed).'),
+
+  dc_max_power: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'Maximum (peak) DC charge power in WATTS. Example: 170 kW = 170000. Give it for every electric car or ' +
+        'truck route: without it the charging stops are planned at `ac_max_power` (11 kW) even at fast chargers.'
+    ),
+
+  ac_max_power: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Maximum AC charge power of the onboard charger in WATTS (API default 11000).'),
+
+  charging_curve: z
+    .array(
+      z.array(z.number()).length(2).describe('[state of charge 0-1, DC charge power in W]') as unknown as z.ZodType<
+        [number, number]
+      >
+    )
+    .min(1)
+    .max(VEHICLE_LIMITS.EV.MAX_CHARGING_CURVE_POINTS)
+    .optional()
+    .describe(
+      'DC charge power by state of charge, as [[soc, power], ...] with soc 0-1 strictly increasing and power in ' +
+        'W > 0; capped by `dc_max_power`. Omit to use the default curve.'
+    ),
+
+  min_charger_power: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe('Chargers below this power in WATTS are not used. Default 0 (any charger). Example: 50 kW = 50000.'),
+
+  charge_stops_bias: ChargeStopsBias.optional().describe(
+    'How the plan weighs charging stops: "balanced" (default, fastest arrival), "fewer" (each stop costs ' +
+      '20 minutes extra), "more" (shorter charges at a low battery).'
+  ),
+
+  excluded_chargers: z
+    .array(z.string())
+    .max(INPUT_LIMITS.MAX_LIST_VALUES)
+    .optional()
+    .describe('Charger ids that must not be used: the `chargerId` of a charging stop returned by an earlier route.'),
+
+  use_live_charger_status: z
+    .boolean()
+    .optional()
+    .describe(
+      "Plan with the stations' real-time occupancy: a fully occupied station costs an expected wait. Default false. " +
+        'It only changes which stations are chosen: the result does not list the occupancy.'
+    ),
+
+  use_opening_hours: z
+    .boolean()
+    .optional()
+    .describe("Plan with the stations' opening hours (API default true); false plans without them."),
+
+  charging_stops: z
+    .boolean()
+    .optional()
+    .describe(
+      'Plan charging stops (API default true). False: no stop, the route uses `departure_soc` alone and its ' +
+        'battery levels go below 0 where it would run out.'
     ),
 });
 
@@ -211,8 +336,76 @@ export const VehicleSpecSchema = z.object({
     ),
 
   ev: EVParametersSchema.optional().describe(
-    'Electric-vehicle parameters: battery capacity, range, and state-of-charge thresholds. ' +
+    'Electric-vehicle parameters: battery, energy model (`consumption` with `batt_capacity`, or `range`), ' +
+      'state-of-charge thresholds, charging (ports, powers, curve, charger filters) and weather. ' +
       'REQUIRED when `fuel="electric"`. Ignored for non-electric fuel types. ' +
       'Enables range-aware routing with automatic charging-station insertion.'
   ),
 });
+
+/**
+ * Type definition for validated vehicle parameters.
+ */
+export type VehicleSpec = z.infer<typeof VehicleSpecSchema>;
+
+/**
+ * EV parameters accepted by the Isochrones API.
+ *
+ * An isochrone plans no charging stops, so the charging and charging-stop settings of
+ * routes (`charger_ports`, the charger SoC thresholds and overhead, charge powers and
+ * curve, charger filters, live status, opening hours, `charging_stops`) are left out:
+ * the API rejects them. The energy model, battery levels and weather fields stay.
+ */
+export const IsochroneEVParametersSchema = EVParametersSchema.omit({
+  chargerArrival_soc: true,
+  chargerDeparture_soc: true,
+  charger_overhead: true,
+  charger_ports: true,
+  charge: true,
+  dc_max_power: true,
+  ac_max_power: true,
+  charging_curve: true,
+  min_charger_power: true,
+  charge_stops_bias: true,
+  excluded_chargers: true,
+  use_live_charger_status: true,
+  use_opening_hours: true,
+  charging_stops: true,
+});
+
+/**
+ * Vehicle specification accepted by the Isochrones API.
+ *
+ * The Isochrones API rejects (HTTP 400) the routing-only fields: the vehicle `plate`
+ * and the charging-stop settings of the EV block (see {@link IsochroneEVParametersSchema}).
+ */
+export const IsochroneVehicleSpecSchema = VehicleSpecSchema.omit({ plate: true }).extend({
+  ev: IsochroneEVParametersSchema.optional().describe(
+    'Electric-vehicle parameters: battery capacity, energy model (`consumption` or `range`), and ' +
+      'state of charge at departure and destination. REQUIRED when `fuel="electric"`; ignored for other fuels. ' +
+      'For energy isochrones (`type="economic"` with car/truck) `batt_capacity` is REQUIRED: each range is capped ' +
+      'at the usable battery, (departure_soc - destination_soc) x batt_capacity. ' +
+      'Isochrones plan no charging stops, so the charging-stop settings of routes are not accepted here.'
+  ),
+});
+
+/**
+ * Vehicle specification accepted for round trips.
+ *
+ * The Routing API rejects a round trip of an electric vehicle (HTTP 400, "Invalid request
+ * parameters"), so `fuel: "electric"` and the EV block are not offered here. E-bike loops
+ * are unaffected: they are selected by the pedelec/spedelec `profile`.
+ */
+export const RoundTripVehicleSpecSchema = VehicleSpecSchema.omit({ ev: true }).extend({
+  fuel: FuelType.exclude(['electric'])
+    .default(ROUTING_DEFAULTS.FUEL)
+    .describe(
+      'Fuel type. Exactly one of: "petrol" (gasoline, default), "diesel", "lpg". ' +
+        'Electric vehicles are not supported for round trips; use the `route_planner` tool for an EV trip.'
+    ),
+});
+
+/**
+ * Type definition for validated isochrone vehicle parameters.
+ */
+export type IsochroneVehicleSpec = z.infer<typeof IsochroneVehicleSpecSchema>;

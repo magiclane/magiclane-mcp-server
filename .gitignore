@@ -9,6 +9,10 @@ yarn.lock
 dist/
 *.tsbuildinfo
 
+# Release outputs (npm run release writes them to the repo root)
+*.mcpb
+*.tgz
+
 # Environment variables
 .env
 .env.local

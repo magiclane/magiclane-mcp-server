@@ -5,9 +5,9 @@ This guide explains how to configure VS Code for use with the Magic Lane MCP Ser
 ## Requirements
 
 - VS Code installed and configured
-- Magic Lane MCP Server built locally
+- Magic Lane MCP Server built locally, or access to the npm package
 - Valid Magic Lane API key from [developer.magiclane.com](https://developer.magiclane.com/api/dashboard)
-- Node.js 22+ installed on your system
+- Node.js 22.12+ installed on your system
 
 ```bash
 # from repository root:
@@ -103,7 +103,7 @@ Configure VS Code to use Magic Lane MCP Server as an AI tool provider.
 
 ### Find your VS Code MCP configuration file:
 
-**Method 1: Locate the mcp.json file** using the paths above:
+**Method 1: Locate the mcp.json file** using the paths below:
 
 **Windows:**
 
@@ -126,8 +126,8 @@ Configure VS Code to use Magic Lane MCP Server as an AI tool provider.
 **Method 2: Via Command Palette**
 
 1. **Open Command Palette**: Press `Ctrl+Shift+P` (Windows/Linux) or `Cmd+Shift+P` (macOS)
-2. **Type and select**: `Preferences: Open User Settings (JSON)`
-3. **Navigate to mcp.json**: VS Code uses a dedicated `mcp.json` file for MCP server configuration
+2. **Type and select**: `MCP: Open User Configuration` (for one workspace only: `MCP: Open Workspace Folder Configuration`, which uses `.vscode/mcp.json`)
+3. VS Code opens its dedicated `mcp.json` file for MCP server configuration
 
 #### NPM version (Recommended for most users)
 
@@ -157,7 +157,7 @@ This method runs the server directly using Node.js from your local build:
     "MagicLaneServer": {
       "type": "stdio",
       "command": "node",
-      "args": ["--enable-source-maps", "/absolute/path/to/magiclane-mcp/dist/map-server.esm.js"],
+      "args": ["--enable-source-maps", "/absolute/path/to/magiclane-mcp-server/dist/map-server.esm.js"],
       "env": {
         "MAGICLANE_API_KEY": "your_api_key"
       }
@@ -176,21 +176,51 @@ This method uses Docker to run the MCP server in an isolated container:
     "MagicLaneServer": {
       "type": "stdio",
       "command": "docker",
-      "args": ["run", "-i", "--rm", "-e", "MAGICLANE_API_KEY=your_api_key", "magiclane-mcp-server:latest"],
+      "args": ["run", "-i", "--rm", "-e", "MAGICLANE_API_KEY", "magiclane-mcp-server:latest"],
       "env": {
-        "DOCKER_HOST": "unix:///var/run/docker.sock"
+        "MAGICLANE_API_KEY": "your_api_key"
       }
     }
   }
 }
 ```
 
-**Note**: Ensure Docker is running and the image is built before using this method.
+**Note**: Ensure Docker is running and the image is built before using this method. `-e MAGICLANE_API_KEY` passes the variable from `env` into the container, so the key is not part of the command line.
+
+#### Keeping the key out of the file
+
+Do not commit a `.vscode/mcp.json` that contains a key. VS Code can ask for the key once and store it for you: declare an input and refer to it as `${input:magiclane-key}`:
+
+```json
+{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "magiclane-key",
+      "description": "Magic Lane API key",
+      "password": true
+    }
+  ],
+  "servers": {
+    "MagicLaneServer": {
+      "command": "npx",
+      "args": ["-y", "-p", "@magiclane/mcp-server", "magiclane-mcp"],
+      "env": {
+        "MAGICLANE_API_KEY": "${input:magiclane-key}"
+      }
+    }
+  }
+}
+```
+
+Optional variables for `env`: `HTTP_TIMEOUT_SECONDS` (default `30`), `VERBOSE` (`true` for info and debug logs), `MAGICLANE_MAP_EXPORT` (`false` to stop saving a standalone copy of every interactive map) and `MAGICLANE_MAP_EXPORT_DIR` (folder for those copies).
 
 ### Restart and Verify
 
 1. **Restart VS Code** completely (close all windows and reopen)
-2. **Check MCP Status**: Look for MCP server indicators in VS Code
+2. **Check MCP Status**: Run `MCP: List Servers` from the Command Palette; it shows the server's state and opens its output log
 3. **Verify in Tools Menu**: You should see "MagicLane Server" appear in the GitHub Copilot tools menu
 
-![MagicLane Server in tools menu](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/docs/images/vscode-tools.png?raw=true)
+The server offers ten tools: `location_search`, `route_planner`, `round_trip`, `isochrone`, `distance_matrix`, `reverse_geocode`, `geofence_manager`, `weather`, `static_map_render` and `interactive_map`. `geofence_manager` changes data on your account; keep VS Code's confirmation on for it.
+
+The interactive map, every downloaded map and every saved copy contain your API key (the map loads its tiles with it). Share those files only with people who may use the key; see [Standalone Copies and the API Key](https://github.com/magiclane/magiclane-mcp-server/blob/HEAD/README.md#standalone-copies-and-the-api-key).

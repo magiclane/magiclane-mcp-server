@@ -15,18 +15,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 
 import { logger } from './utils/logger.js';
+import { isEntryPoint } from './utils/entry-point.js';
 import { config } from './config/env.js';
 import { VERSION, NAME } from './version.js';
-import { IsochroneTool } from './tools/isochrone-tool.js';
-import { LocationSearchTool } from './tools/location-search-tool.js';
-import { MapRenderTool } from './tools/map-render-tool.js';
-import { ReverseGeocodeTool } from './tools/reverse-geocode-tool.js';
-import { RoundTripTool } from './tools/round-trip-tool.js';
-import { RoutePlannerTool } from './tools/route-planner-tool.js';
-import { GeofenceTool } from './tools/geofence-tool.js';
-import { InteractiveMapTool } from './tools/interactive-map-tool.js';
-import type { BaseTool } from './tools/base-tool.js';
-import type { ZodTypeAny } from 'zod';
+import { createTools } from './tools/index.js';
 
 // Constants
 const CONSTANTS = {
@@ -87,13 +79,80 @@ function recordToolExecution(toolName: string, durationMs: number): void {
   }
 }
 
+/** Names of the tools this server offers; per-tool metrics are kept for these only. */
+const KNOWN_TOOLS: ReadonlySet<unknown> = new Set(createTools().map((tool) => tool.name));
+
 // Server Configuration
 interface ServerConfig {
   port: number;
   host: string;
-  corsOrigin: string;
+  /** Browser origins allowed to call the server; empty = none (only non-browser clients) */
+  allowedOrigins: string[];
   rateLimitMax: number;
   rateLimitWindow: number;
+  trustProxy: number | string[] | undefined;
+}
+
+/**
+ * Parses `TRUST_PROXY`: which proxies in front of the server may set `X-Forwarded-For`, so
+ * that the client address (and with it the rate limit) is the caller's, not the proxy's.
+ *
+ * - unset or empty: no proxy is trusted (the address is the socket's)
+ * - a whole number: that many proxies in front of the server are trusted (e.g. `1`)
+ * - otherwise: a comma-separated list of proxy addresses, subnets or Express names
+ *   (`loopback`, `linklocal`, `uniquelocal`), e.g. `loopback, 10.0.0.0/8`
+ *
+ * `true` (trust everyone) is refused: any caller could then pick its own address and get a
+ * fresh rate-limit budget on every request.
+ *
+ * @throws {Error} When the value is `true`
+ */
+export function parseTrustProxy(value: string | undefined): number | string[] | undefined {
+  const text = (value ?? '').trim();
+  if (text === '' || /^(false|0)$/i.test(text)) return undefined;
+  if (/^true$/i.test(text)) {
+    throw new Error(
+      'TRUST_PROXY=true would trust any client to set its own address. ' +
+        'Set the number of proxies in front of the server (e.g. 1) or their addresses instead.'
+    );
+  }
+  if (/^\d+$/.test(text)) return Number(text);
+  return text
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+}
+
+/**
+ * Reads a whole-number setting from the environment, within [min, max].
+ *
+ * @param name - Variable name (used in the error message)
+ * @param raw - Its value; unset or empty means `fallback`
+ * @throws {Error} When the value is not a whole number in range, so a typo fails at start-up
+ *   instead of silently turning a limit off (`parseInt('15m')` is 15, `parseInt('x')` is NaN)
+ */
+export function readIntSetting(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  const text = (raw ?? '').trim();
+  if (text === '') return fallback;
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number from ${min} to ${max}; got "${text}"`);
+  }
+  return value;
+}
+
+/** Parses `ALLOWED_ORIGINS`: a comma-separated list of browser origins, e.g. `https://a.example, https://b.example`. */
+export function parseAllowedOrigins(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0 && origin !== '*');
 }
 
 // HTTP Stateless MCP server
@@ -103,38 +162,16 @@ export class MapHTTPServer {
 
   private config: ServerConfig;
 
-  /**
-   * Builds a fresh set of tool instances. Tools may hold per-call state (e.g. the
-   * interactive-map tool stores its generated UI resource on the instance), so each
-   * per-request MCP server must get its own instances to stay correct under
-   * concurrent requests in stateless HTTP mode.
-   */
-  private createTools(): BaseTool<ZodTypeAny>[] {
-    return [
-      new MapRenderTool(),
-      new RoutePlannerTool(),
-      new RoundTripTool(),
-      new IsochroneTool(),
-      new LocationSearchTool(),
-      new ReverseGeocodeTool(),
-      new GeofenceTool(),
-      new InteractiveMapTool(),
-    ];
-  }
-
   constructor(port: number = 3000, host: string = '127.0.0.1') {
-    // Parse configuration from environment
-    const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
-      .split(',')
-      .map((o) => o.trim())
-      .filter((o) => o.length > 0);
-
+    // Parse configuration from environment (invalid values throw: see readIntSetting)
     this.config = {
       port,
       host,
-      corsOrigin: allowedOrigins.length > 0 ? allowedOrigins[0] : '*',
-      rateLimitMax: parseInt(process.env.RATE_LIMIT_MAX || '1000', 10),
-      rateLimitWindow: parseInt(process.env.RATE_LIMIT_WINDOW || '900000', 10), // 15 min
+      allowedOrigins: parseAllowedOrigins(process.env.ALLOWED_ORIGINS),
+      rateLimitMax: readIntSetting('RATE_LIMIT_MAX', process.env.RATE_LIMIT_MAX, 1000, 1, 1_000_000_000),
+      // 15 min by default; at most 24 h
+      rateLimitWindow: readIntSetting('RATE_LIMIT_WINDOW', process.env.RATE_LIMIT_WINDOW, 900_000, 1000, 86_400_000),
+      trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     };
 
     this.setupApp();
@@ -158,7 +195,7 @@ export class MapHTTPServer {
       }
     );
 
-    for (const tool of this.createTools()) {
+    for (const tool of createTools()) {
       tool.installTo(server);
     }
 
@@ -167,24 +204,32 @@ export class MapHTTPServer {
 
   /**
    * Validates and logs security-relevant configuration at startup.
-   * Warns when CORS is set to wildcard or the server is bound to a non-local interface.
+   * A bind to a non-local interface is reported whatever `VERBOSE` says (logger.notice).
    */
   private validateSecurityConfig(): void {
     logger.info(`HTTP timeout: ${config.HTTP_TIMEOUT_SECONDS} seconds`);
 
-    if (this.config.corsOrigin === '*') {
-      logger.warn('CORS origin is set to wildcard (*). Restrict this in production.');
+    if (this.config.allowedOrigins.length === 0) {
+      logger.info('Browser origins: none allowed (set ALLOWED_ORIGINS to allow browser clients)');
     } else {
-      logger.info(`CORS origin: ${this.config.corsOrigin}`);
+      logger.info(`Browser origins allowed: ${this.config.allowedOrigins.join(', ')}`);
     }
 
-    if (this.config.host !== '127.0.0.1' && this.config.host !== 'localhost') {
-      logger.warn(`Server binding to "${this.config.host}" - ensure this is intentional.`);
+    if (this.config.host !== '127.0.0.1' && this.config.host !== 'localhost' && this.config.host !== '::1') {
+      logger.notice(
+        `Server listening on "${this.config.host}", reachable from other machines: anyone who can reach it ` +
+          'and holds the key can use the Magic Lane API on your account. Put it behind TLS.'
+      );
     } else {
       logger.info(`Server binding to local interface: ${this.config.host}`);
     }
 
     logger.info(`Rate limit: ${this.config.rateLimitMax} requests per ${this.config.rateLimitWindow}ms`);
+    logger.info(
+      this.config.trustProxy === undefined
+        ? 'Trusted proxies: none (client address = socket address)'
+        : `Trusted proxies: ${JSON.stringify(this.config.trustProxy)}`
+    );
   }
 
   /**
@@ -230,17 +275,20 @@ export class MapHTTPServer {
   }
 
   /**
-   * Returns a deep copy of the request body with sensitive fields replaced
-   * by `***MASKED***` so they are safe to write to logs.
+   * Describes a JSON-RPC request body for the log without its arguments: the method, the tool
+   * name for `tools/call`, and the id, for each message of a batch. Tool arguments carry place
+   * names, addresses and coordinates, which do not belong in logs.
    */
-  private maskSensitiveParams(body: unknown): unknown {
-    if (!body || typeof body !== 'object') return body;
-    const copy = JSON.parse(JSON.stringify(body));
-    if (copy.params && typeof copy.params === 'object') {
-      if (copy.params.apiKey) copy.params.apiKey = '***MASKED***';
-      if (copy.params.token) copy.params.token = '***MASKED***';
-    }
-    return copy;
+  private describeRequest(body: unknown): string {
+    const messages = Array.isArray(body) ? body : [body];
+    return messages
+      .map((message) => {
+        if (!message || typeof message !== 'object') return typeof message;
+        const { method, id, params } = message as { method?: unknown; id?: unknown; params?: { name?: unknown } };
+        const tool = method === 'tools/call' && typeof params?.name === 'string' ? ` ${params.name}` : '';
+        return `${String(method)}${tool} (id ${JSON.stringify(id ?? null)})`;
+      })
+      .join(', ');
   }
 
   /**
@@ -278,7 +326,9 @@ export class MapHTTPServer {
       try {
         const bodies = Array.isArray(req.body) ? req.body : [req.body];
         for (const body of bodies) {
-          if (body && body.method === 'tools/call' && typeof body.params?.name === 'string') {
+          // Only the server's own tool names: a name is client input, and each new one would
+          // add a metrics series (and memory) for as long as the process runs.
+          if (body && body.method === 'tools/call' && KNOWN_TOOLS.has(body.params?.name)) {
             recordToolExecution(body.params.name, duration);
           }
         }
@@ -332,9 +382,23 @@ export class MapHTTPServer {
   private setupApp(): void {
     this.validateSecurityConfig();
 
+    // Do not advertise the framework (and its version range) to every caller.
+    this.app.disable('x-powered-by');
+
+    // Behind a reverse proxy, take the client address from X-Forwarded-For, but only as set by
+    // the configured proxies (TRUST_PROXY); the rate limiter keys on that address.
+    if (this.config.trustProxy !== undefined) {
+      this.app.set('trust proxy', this.config.trustProxy);
+    }
+
     // CORS Preflight
-    this.app.options('*', (_req: Request, res: Response) => {
-      res.header('Access-Control-Allow-Origin', this.config.corsOrigin);
+    this.app.options('*', (req: Request, res: Response) => {
+      // Name the caller's origin only when it is allowed; otherwise the browser blocks the call.
+      const origin = req.headers.origin;
+      if (origin && this.config.allowedOrigins.includes(origin)) {
+        res.header('Access-Control-Allow-Origin', origin);
+        res.header('Vary', 'Origin');
+      }
       res.header('Access-Control-Allow-Methods', 'POST, OPTIONS');
       res.header('Access-Control-Allow-Headers', `Content-Type, Authorization, ${REQUIRED_HEADER}`);
       res.header('Access-Control-Max-Age', String(CONSTANTS.HTTP.PREFLIGHT_CACHE));
@@ -348,29 +412,16 @@ export class MapHTTPServer {
       // Allow non-browser clients
       if (!origin) return next();
 
-      // Reject browser requests when CORS is wildcard
-      if (this.config.corsOrigin === '*') {
-        logger.warn(`Rejected request from origin "${origin}" - wildcard CORS in use`);
+      // Reject browser requests from any origin not listed in ALLOWED_ORIGINS (none by default)
+      if (!this.config.allowedOrigins.includes(origin)) {
+        logger.warn(`Rejected request from origin "${origin}" - not in ALLOWED_ORIGINS`);
         return res.status(StatusCodes.FORBIDDEN).json({
           jsonrpc: '2.0',
           error: {
             code: ErrorCode.InvalidRequest,
             message: 'Forbidden: Origin not allowed',
           },
-          id: req.body?.id ?? null,
-        });
-      }
-
-      // Reject if origin doesn't match configured origin
-      if (origin !== this.config.corsOrigin) {
-        logger.warn(`Rejected request from origin "${origin}" - expected ${this.config.corsOrigin}`);
-        return res.status(StatusCodes.FORBIDDEN).json({
-          jsonrpc: '2.0',
-          error: {
-            code: ErrorCode.InvalidRequest,
-            message: 'Forbidden: Origin not allowed',
-          },
-          id: req.body?.id ?? null,
+          id: null,
         });
       }
 
@@ -380,7 +431,8 @@ export class MapHTTPServer {
     // CORS
     this.app.use(
       cors({
-        origin: this.config.corsOrigin,
+        // Disallowed origins never get this far (rejected above).
+        origin: this.config.allowedOrigins,
         methods: ['POST', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'Authorization', REQUIRED_HEADER],
         maxAge: CONSTANTS.HTTP.PREFLIGHT_CACHE,
@@ -388,7 +440,7 @@ export class MapHTTPServer {
     );
 
     // Rate Limiting
-    const limiter = rateLimit({
+    const limiterOptions = {
       windowMs: this.config.rateLimitWindow,
       max: this.config.rateLimitMax,
       message: {
@@ -401,8 +453,12 @@ export class MapHTTPServer {
       },
       standardHeaders: true,
       legacyHeaders: false,
-    });
-    this.app.use('/mcp', limiter);
+    };
+    this.app.use('/mcp', rateLimit(limiterOptions));
+    // /metrics takes the same key as /mcp, so wrong keys must be limited there too, or the key
+    // could be guessed without end. Only refused requests are counted (its own counter): a
+    // Prometheus scrape with the right key, every few seconds, never uses up the budget.
+    this.app.use('/metrics', rateLimit({ ...limiterOptions, skipSuccessfulRequests: true }));
 
     // Request Size Validation
     this.app.use((req: Request, res: Response, next: NextFunction) => {
@@ -423,9 +479,6 @@ export class MapHTTPServer {
       next();
     });
 
-    // Body Parsing
-    this.app.use(express.json({ limit: CONSTANTS.HTTP.JSON_LIMIT }));
-
     // Request Logging
     this.app.use((req: Request, _res: Response, next: NextFunction) => {
       const requestId = randomUUID();
@@ -438,8 +491,9 @@ export class MapHTTPServer {
 
     // Authentication
     this.app.use((req: Request, res: Response, next: NextFunction) => {
-      // Health and metrics endpoints are unauthenticated
-      if (req.path === '/health' || req.path === '/metrics') {
+      // The health check is unauthenticated (it reveals only the version and uptime);
+      // /metrics needs the key like /mcp: Prometheus sends it as a bearer token.
+      if (req.path === '/health') {
         return next();
       }
 
@@ -456,7 +510,7 @@ export class MapHTTPServer {
             code: ErrorCode.InvalidRequest,
             message: `Unauthorized: provide a valid API key via the '${REQUIRED_HEADER}' header or 'Authorization: Bearer <key>'`,
           },
-          id: req.body?.id ?? null,
+          id: null,
         });
         return;
       }
@@ -465,11 +519,15 @@ export class MapHTTPServer {
       next();
     });
 
+    // Body Parsing - after authentication, so a caller without a valid key never makes the
+    // server read or parse a body (up to 1 MB each). The middleware above runs before the
+    // body is read, so their error responses carry `id: null`.
+    this.app.use(express.json({ limit: CONSTANTS.HTTP.JSON_LIMIT }));
+
     // MCP Endpoint - POST only
     this.app.post('/mcp', async (req: Request, res: Response) => {
       const requestId = (req as MlRequest).mcpRequestId;
-      const bodyMasked = this.maskSensitiveParams(req.body);
-      logger.info(`[${requestId}] /mcp POST ${JSON.stringify(bodyMasked)}`);
+      logger.info(`[${requestId}] /mcp POST ${this.describeRequest(req.body)}`);
 
       if (!req.is('application/json')) {
         res.status(StatusCodes.BAD_REQUEST).json({
@@ -512,50 +570,46 @@ export class MapHTTPServer {
       });
     });
 
-    // Metrics Endpoint (Prometheus format)
+    // Metrics Endpoint (Prometheus text format). Durations are summaries (quantiles + count), so
+    // they are typed `summary`; each family's HELP/TYPE appears once.
     this.app.get('/metrics', (_req: Request, res: Response) => {
-      const reqP50 = percentile(metrics.requestDuration, 0.5);
-      const reqP95 = percentile(metrics.requestDuration, 0.95);
-      const reqP99 = percentile(metrics.requestDuration, 0.99);
+      const summary = (name: string, help: string, series: [labels: string, values: number[]][]): string => {
+        const lines = [`# HELP ${name} ${help}`, `# TYPE ${name} summary`];
+        for (const [labels, values] of series) {
+          const sep = labels ? ',' : '';
+          for (const q of [0.5, 0.95, 0.99]) {
+            lines.push(`${name}{${labels}${sep}quantile="${q}"} ${percentile(values, q)}`);
+          }
+          lines.push(`${name}_count${labels ? `{${labels}}` : ''} ${values.length}`);
+        }
+        return lines.join('\n');
+      };
+      const memory = process.memoryUsage();
 
-      let toolMetricsText = '';
-      for (const [toolName, durations] of metrics.toolExecutionTime) {
-        const p50 = percentile(durations, 0.5);
-        const p95 = percentile(durations, 0.95);
-        const p99 = percentile(durations, 0.99);
-
-        toolMetricsText += `
-# HELP mcp_tool_duration_milliseconds Tool execution duration histogram
-# TYPE mcp_tool_duration_milliseconds histogram
-mcp_tool_duration_milliseconds{tool="${toolName}",quantile="0.5"} ${p50}
-mcp_tool_duration_milliseconds{tool="${toolName}",quantile="0.95"} ${p95}
-mcp_tool_duration_milliseconds{tool="${toolName}",quantile="0.99"} ${p99}
-mcp_tool_duration_milliseconds_count{tool="${toolName}"} ${durations.length}
-`;
-      }
-
-      res.set('Content-Type', 'text/plain');
-      res.send(`# HELP nodejs_memory_usage_bytes Node.js memory usage by type
-# TYPE nodejs_memory_usage_bytes gauge
-nodejs_memory_usage_bytes{type="rss"} ${process.memoryUsage().rss}
-nodejs_memory_usage_bytes{type="heapTotal"} ${process.memoryUsage().heapTotal}
-nodejs_memory_usage_bytes{type="heapUsed"} ${process.memoryUsage().heapUsed}
-
-# HELP nodejs_uptime_seconds Node.js process uptime in seconds
-# TYPE nodejs_uptime_seconds counter
-nodejs_uptime_seconds ${process.uptime()}
-
-# HELP mcp_pattern MCP server architecture pattern identifier
-# TYPE mcp_pattern gauge
-mcp_pattern{type="stateless"} 1
-
-# HELP mcp_request_duration_milliseconds HTTP request duration histogram
-# TYPE mcp_request_duration_milliseconds histogram
-mcp_request_duration_milliseconds{quantile="0.5"} ${reqP50}
-mcp_request_duration_milliseconds{quantile="0.95"} ${reqP95}
-mcp_request_duration_milliseconds{quantile="0.99"} ${reqP99}
-mcp_request_duration_milliseconds_count ${metrics.requestDuration.length}
-${toolMetricsText}`);
+      res.set('Content-Type', 'text/plain; version=0.0.4');
+      res.send(
+        [
+          '# HELP nodejs_memory_usage_bytes Node.js memory usage by type',
+          '# TYPE nodejs_memory_usage_bytes gauge',
+          `nodejs_memory_usage_bytes{type="rss"} ${memory.rss}`,
+          `nodejs_memory_usage_bytes{type="heapTotal"} ${memory.heapTotal}`,
+          `nodejs_memory_usage_bytes{type="heapUsed"} ${memory.heapUsed}`,
+          '# HELP nodejs_uptime_seconds Node.js process uptime in seconds',
+          '# TYPE nodejs_uptime_seconds gauge',
+          `nodejs_uptime_seconds ${process.uptime()}`,
+          '# HELP mcp_pattern MCP server architecture pattern identifier',
+          '# TYPE mcp_pattern gauge',
+          'mcp_pattern{type="stateless"} 1',
+          summary('mcp_request_duration_milliseconds', 'Duration of /mcp HTTP requests (last 1000)', [
+            ['', metrics.requestDuration],
+          ]),
+          summary(
+            'mcp_tool_duration_milliseconds',
+            'Duration of /mcp HTTP requests that call each tool (last 1000 per tool)',
+            [...metrics.toolExecutionTime].map(([tool, values]) => [`tool="${tool.replace(/["\\\n]/g, '_')}"`, values])
+          ),
+        ].join('\n') + '\n'
+      );
     });
 
     // 404 fallback
@@ -566,14 +620,47 @@ ${toolMetricsText}`);
         id: null,
       });
     });
+
+    // Error handler - replaces Express's default HTML error page, which shows the error's
+    // stack trace and the server's file paths. Answers in JSON-RPC with no internal detail.
+    this.app.use(this.handleError);
   }
+
+  /**
+   * Express error handler: maps body-parser errors to their JSON-RPC equivalents and
+   * everything else to a generic internal error. The real message is logged, never sent.
+   * The four-argument signature is what marks it as an error handler for Express.
+   */
+  private handleError = (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
+    const type = (err as { type?: unknown } | null)?.type;
+    const requestId = (req as MlRequest).mcpRequestId;
+    logger.error(`[${requestId}] Request failed: ${err instanceof Error ? err.message : String(err)}`);
+
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+
+    const [status, code, message] =
+      type === 'entity.parse.failed'
+        ? [StatusCodes.BAD_REQUEST, ErrorCode.ParseError, 'Parse error: the request body is not valid JSON']
+        : type === 'entity.too.large'
+          ? [
+              StatusCodes.REQUEST_TOO_LONG,
+              ErrorCode.InvalidRequest,
+              `Request too large. Maximum size: ${CONSTANTS.HTTP.MAX_REQUEST_SIZE} bytes`,
+            ]
+          : [StatusCodes.INTERNAL_SERVER_ERROR, ErrorCode.InternalError, 'An internal server error occurred.'];
+
+    res.status(status).json({ jsonrpc: '2.0', error: { code, message }, id: null });
+  };
 
   /**
    * Starts the HTTP server and begins accepting connections.
    * Logs all registered tool names and the listen address on startup.
    */
   async start(): Promise<void> {
-    for (const tool of this.createTools()) {
+    for (const tool of createTools()) {
       logger.info(`Tool available: ${tool.name}`);
     }
 
@@ -664,7 +751,7 @@ function logStartupConfig(): void {
 export async function main(): Promise<void> {
   logStartupConfig();
 
-  const port = parseInt(process.env.MCP_PORT || process.env.MCP_HTTP_PORT || '3000', 10);
+  const port = readIntSetting('MCP_PORT', process.env.MCP_PORT || process.env.MCP_HTTP_PORT, 3000, 0, 65535);
   const host = process.env.MCP_HOST || '127.0.0.1';
 
   const httpServer = new MapHTTPServer(port, host);
@@ -694,8 +781,8 @@ export async function main(): Promise<void> {
   await httpServer.start();
 }
 
-// Only auto-start if not in test environment
-if (!process.env['NODE_ENV'] || process.env['NODE_ENV'] !== 'test') {
+// Start only when this file is run, not when the package is imported.
+if (isEntryPoint(import.meta.url)) {
   main().catch((error) => {
     logger.error(`Fatal error in main(): ${error}`);
     process.exit(1);

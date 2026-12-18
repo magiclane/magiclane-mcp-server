@@ -6,16 +6,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { logger } from './utils/logger.js';
+import { isEntryPoint } from './utils/entry-point.js';
 import { config } from './config/env.js';
 import { VERSION, NAME } from './version.js';
-import { IsochroneTool } from './tools/isochrone-tool.js';
-import { LocationSearchTool } from './tools/location-search-tool.js';
-import { MapRenderTool } from './tools/map-render-tool.js';
-import { ReverseGeocodeTool } from './tools/reverse-geocode-tool.js';
-import { RoundTripTool } from './tools/round-trip-tool.js';
-import { RoutePlannerTool } from './tools/route-planner-tool.js';
-import { GeofenceTool } from './tools/geofence-tool.js';
-import { InteractiveMapTool } from './tools/interactive-map-tool.js';
+import { createTools } from './tools/index.js';
 
 /**
  * Main MCP server implementation.
@@ -27,16 +21,9 @@ import { InteractiveMapTool } from './tools/interactive-map-tool.js';
 export class MapServer {
   private server: McpServer;
 
-  private tools = [
-    new MapRenderTool(),
-    new RoutePlannerTool(),
-    new RoundTripTool(),
-    new IsochroneTool(),
-    new ReverseGeocodeTool(),
-    new GeofenceTool(),
-    new LocationSearchTool(),
-    new InteractiveMapTool(),
-  ];
+  // Local server: every interactive map is also saved as a standalone HTML file, the map for
+  // apps that cannot show the widget. MAGICLANE_MAP_EXPORT=false turns that off.
+  private tools = createTools({ saveMapHtml: !/^(false|0|no|off)$/i.test(process.env.MAGICLANE_MAP_EXPORT ?? '') });
 
   constructor() {
     this.server = new McpServer(
@@ -163,7 +150,10 @@ async function main(): Promise<void> {
   await mapServer.start();
 }
 
-main().catch((error) => {
-  logger.error(`Fatal error in main(): ${error}`);
-  process.exit(1);
-});
+// Start only when this file is run, not when the package is imported.
+if (isEntryPoint(import.meta.url)) {
+  main().catch((error) => {
+    logger.error(`Fatal error in main(): ${error}`);
+    process.exit(1);
+  });
+}

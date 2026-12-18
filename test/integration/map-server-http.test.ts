@@ -5,7 +5,17 @@
 
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import type { AddressInfo } from 'node:net';
-import { MapHTTPServer, metrics, recordToolExecution, percentile } from '../../src/map-server-http.js';
+import { fileURLToPath } from 'node:url';
+import {
+  MapHTTPServer,
+  metrics,
+  parseAllowedOrigins,
+  parseTrustProxy,
+  readIntSetting,
+  recordToolExecution,
+  percentile,
+} from '../../src/map-server-http.js';
+import { logger } from '../../src/utils/logger.js';
 
 // Mock the config to prevent env validation errors
 vi.mock('../../src/config/env.js', () => ({
@@ -20,6 +30,9 @@ function resetMetrics(): void {
   metrics.requestDuration.length = 0;
   metrics.toolExecutionTime.clear();
 }
+
+/** Request options that carry the test key as a bearer token (as Prometheus sends it) */
+const AUTH = { headers: { Authorization: 'Bearer test-api-key-123' } };
 
 /** Helper: build the base URL from a running server */
 function getBaseUrl(server: MapHTTPServer): string {
@@ -327,18 +340,38 @@ describe('MapHTTPServer – Metrics Endpoint', () => {
   });
 
   it('should return 200 with text/plain content type', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toContain('text/plain');
   });
 
-  it('should not require authentication', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
-    expect(response.status).toBe(200);
+  it('should require the key, as a bearer token or the magiclane-api-key header', async () => {
+    expect((await fetch(`${baseUrl}/metrics`)).status).toBe(401);
+    expect((await fetch(`${baseUrl}/metrics`, { headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+    expect((await fetch(`${baseUrl}/metrics`, AUTH)).status).toBe(200);
+    expect((await fetch(`${baseUrl}/metrics`, { headers: { 'magiclane-api-key': 'test-api-key-123' } })).status).toBe(
+      200
+    );
+  });
+
+  it('should be valid Prometheus text: summaries, one HELP/TYPE per family, safe labels', async () => {
+    recordToolExecution('route_planner', 100);
+    recordToolExecution('bad"name\\x', 5);
+    const body = await (await fetch(`${baseUrl}/metrics`, AUTH)).text();
+
+    for (const family of ['mcp_request_duration_milliseconds', 'mcp_tool_duration_milliseconds']) {
+      expect(body.match(new RegExp(`# TYPE ${family} `, 'g'))).toHaveLength(1);
+      expect(body).toContain(`# TYPE ${family} summary`);
+    }
+    expect(body).not.toContain('histogram');
+    expect(body).toContain('mcp_tool_duration_milliseconds{tool="route_planner",quantile="0.5"} 100');
+    expect(body).toContain('mcp_request_duration_milliseconds_count ');
+    expect(body).toContain('tool="bad_name_x"');
+    expect(body.endsWith('\n')).toBe(true);
   });
 
   it('should include Node.js memory metrics', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     const body = await response.text();
 
     expect(body).toContain('nodejs_memory_usage_bytes');
@@ -348,19 +381,19 @@ describe('MapHTTPServer – Metrics Endpoint', () => {
   });
 
   it('should include uptime metric', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     const body = await response.text();
     expect(body).toContain('nodejs_uptime_seconds');
   });
 
   it('should include MCP pattern metric', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     const body = await response.text();
     expect(body).toContain('mcp_pattern{type="stateless"} 1');
   });
 
   it('should include request duration metrics', async () => {
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     const body = await response.text();
     expect(body).toContain('mcp_request_duration_milliseconds');
   });
@@ -369,7 +402,7 @@ describe('MapHTTPServer – Metrics Endpoint', () => {
     recordToolExecution('test_metric_tool', 150);
     recordToolExecution('test_metric_tool', 250);
 
-    const response = await fetch(`${baseUrl}/metrics`);
+    const response = await fetch(`${baseUrl}/metrics`, AUTH);
     const body = await response.text();
 
     expect(body).toContain('mcp_tool_duration_milliseconds');
@@ -598,7 +631,7 @@ describe('MapHTTPServer – Origin Validation (specific origin)', () => {
 
   beforeAll(async () => {
     origEnv = process.env.ALLOWED_ORIGINS;
-    process.env.ALLOWED_ORIGINS = 'https://trusted.example.com';
+    process.env.ALLOWED_ORIGINS = 'https://trusted.example.com, https://second.example.com';
 
     server = new MapHTTPServer(0, '127.0.0.1');
     await server.start();
@@ -649,6 +682,84 @@ describe('MapHTTPServer – Origin Validation (specific origin)', () => {
 
     // Should not be 403
     expect(response.status).not.toBe(403);
+  });
+
+  it('should allow every origin in the list, not only the first', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://second.example.com' },
+      body: '{}',
+    });
+    // Past the origin check: refused for the missing key, not for the origin.
+    expect(response.status).toBe(401);
+    expect(response.headers.get('access-control-allow-origin')).toBe('https://second.example.com');
+  });
+
+  it('should name only an allowed origin in a preflight answer', async () => {
+    const allowed = await fetch(`${baseUrl}/mcp`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://second.example.com' },
+    });
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers.get('access-control-allow-origin')).toBe('https://second.example.com');
+    expect(allowed.headers.get('vary')).toContain('Origin');
+
+    const refused = await fetch(`${baseUrl}/mcp`, { method: 'OPTIONS', headers: { Origin: 'https://evil.com' } });
+    expect(refused.headers.get('access-control-allow-origin')).toBeNull();
+  });
+});
+
+describe('HTTP settings from the environment', () => {
+  it('parseAllowedOrigins splits, trims and drops empty entries and "*"', () => {
+    expect(parseAllowedOrigins(undefined)).toEqual([]);
+    expect(parseAllowedOrigins(' https://a.example ,, *, https://b.example ')).toEqual([
+      'https://a.example',
+      'https://b.example',
+    ]);
+  });
+
+  it('readIntSetting uses the default when unset and refuses a value that is not a whole number in range', () => {
+    expect(readIntSetting('X', undefined, 7, 1, 10)).toBe(7);
+    expect(readIntSetting('X', ' ', 7, 1, 10)).toBe(7);
+    expect(readIntSetting('X', '10', 7, 1, 10)).toBe(10);
+    for (const bad of ['0', '11', '15m', '1.5', 'abc']) {
+      expect(() => readIntSetting('X', bad, 7, 1, 10)).toThrow(`X must be a whole number from 1 to 10; got "${bad}"`);
+    }
+  });
+
+  it('refuses to start with an invalid rate limit', () => {
+    const saved = process.env.RATE_LIMIT_MAX;
+    process.env.RATE_LIMIT_MAX = '15m';
+    try {
+      expect(() => new MapHTTPServer(0, '127.0.0.1')).toThrow(/RATE_LIMIT_MAX/);
+    } finally {
+      if (saved === undefined) delete process.env.RATE_LIMIT_MAX;
+      else process.env.RATE_LIMIT_MAX = saved;
+    }
+  });
+
+  it('reports a bind to a non-local interface even with quiet logs', () => {
+    const notice = vi.spyOn(logger, 'notice').mockImplementation(() => undefined);
+    new MapHTTPServer(0, '0.0.0.0');
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('reachable from other machines'));
+    notice.mockClear();
+    new MapHTTPServer(0, '::1');
+    expect(notice).not.toHaveBeenCalled();
+    notice.mockRestore();
+  });
+
+  it('logs the allowed browser origins', () => {
+    const saved = process.env.ALLOWED_ORIGINS;
+    process.env.ALLOWED_ORIGINS = 'https://a.example';
+    const info = vi.spyOn(logger, 'info');
+    try {
+      new MapHTTPServer(0, '127.0.0.1');
+      expect(info).toHaveBeenCalledWith('Browser origins allowed: https://a.example');
+    } finally {
+      info.mockRestore();
+      if (saved === undefined) delete process.env.ALLOWED_ORIGINS;
+      else process.env.ALLOWED_ORIGINS = saved;
+    }
   });
 });
 
@@ -1259,7 +1370,7 @@ describe('MapHTTPServer – Edge Cases', () => {
     }
   });
 
-  it('should handle non-object body in maskSensitiveParams', async () => {
+  it('should handle a batch (array) body without crashing', async () => {
     // Send an array as body - the server should handle it gracefully
     const response = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -1432,7 +1543,7 @@ describe('MapHTTPServer – Metrics Duration Tracking', () => {
 // MapHTTPServer – maskSensitiveParams & handleMcpRequest (branch coverage)
 // ──────────────────────────────────────────────────────────────
 describe('MapHTTPServer – branch coverage (direct invocation)', () => {
-  type MaskHost = { maskSensitiveParams(body: unknown): any };
+  type DescribeHost = { describeRequest(body: unknown): string };
   type McpHost = {
     createMcpServer(): unknown;
     handleMcpRequest(req: unknown, res: unknown): Promise<void>;
@@ -1448,24 +1559,26 @@ describe('MapHTTPServer – branch coverage (direct invocation)', () => {
     };
   }
 
-  it('maskSensitiveParams returns non-object input unchanged (early return)', () => {
-    const server = new MapHTTPServer(0, '127.0.0.1') as unknown as MaskHost;
-    expect(server.maskSensitiveParams(null)).toBeNull();
-    expect(server.maskSensitiveParams('a string')).toBe('a string');
-    expect(server.maskSensitiveParams(42)).toBe(42);
-  });
+  it('describeRequest logs the method, tool name and id, never the arguments', () => {
+    const server = new MapHTTPServer(0, '127.0.0.1') as unknown as DescribeHost;
 
-  it('maskSensitiveParams masks apiKey/token and leaves other params intact', () => {
-    const server = new MapHTTPServer(0, '127.0.0.1') as unknown as MaskHost;
+    const call = {
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'route_planner', arguments: { origin: { location: { text: '10 Home Street' } } }, apiKey: 's' },
+    };
+    const line = server.describeRequest(call);
+    expect(line).toBe('tools/call route_planner (id 2)');
+    expect(line).not.toContain('Home Street');
 
-    const masked = server.maskSensitiveParams({ params: { apiKey: 'secret', token: 'tok', keep: 'ok' } });
-    expect(masked.params.apiKey).toBe('***MASKED***');
-    expect(masked.params.token).toBe('***MASKED***');
-    expect(masked.params.keep).toBe('ok');
-
-    const noSecrets = server.maskSensitiveParams({ params: { foo: 'bar' } });
-    expect(noSecrets.params.foo).toBe('bar');
-    expect(noSecrets.params.apiKey).toBeUndefined();
+    expect(server.describeRequest([{ method: 'tools/list', id: 'a' }, { method: 'notifications/initialized' }])).toBe(
+      'tools/list (id "a"), notifications/initialized (id null)'
+    );
+    expect(server.describeRequest({ method: 'tools/call', id: 3, params: {} })).toBe('tools/call (id 3)');
+    expect(server.describeRequest(null)).toBe('object');
+    expect(server.describeRequest(42)).toBe('number');
+    expect(server.describeRequest(undefined)).toBe('undefined');
   });
 
   it('handleMcpRequest: non-Error throw -> 500 with id:null and a generated request id', async () => {
@@ -1551,6 +1664,32 @@ describe('MapHTTPServer – handleMcpRequest Error Handling', () => {
     // Either way the server should not crash
     expect(response.status).toBeDefined();
     expect([200, 400, 406, 500]).toContain(response.status);
+    // A tool name the server does not offer gets no metrics series of its own.
+    await response.text();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(metrics.toolExecutionTime.has('nonexistent_tool')).toBe(false);
+  });
+
+  it('records the duration of calls to tools the server offers', async () => {
+    metrics.toolExecutionTime.delete('geofence_manager');
+    const response = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        'magiclane-api-key': 'test-api-key-123',
+      },
+      // Invalid arguments: answered with a validation error, no Magic Lane API request.
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: { name: 'geofence_manager', arguments: { operation: 'bogus', parameters: {} } },
+        id: 5,
+      }),
+    });
+    await response.text();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(metrics.toolExecutionTime.get('geofence_manager')).toHaveLength(1);
   });
 
   it('should handle non-Error exceptions in catch block', async () => {
@@ -1715,7 +1854,9 @@ describe('MapHTTPServer – shutdown force-exit timeout', () => {
 // MapHTTPServer – logStartupConfig & main() module-level code
 // ──────────────────────────────────────────────────────────────
 describe('MapHTTPServer – main() entrypoint', () => {
-  const ENV_KEYS = ['NODE_ENV', 'MCP_PORT', 'MCP_HTTP_PORT', 'MCP_HOST'] as const;
+  const ENV_KEYS = ['MCP_PORT', 'MCP_HTTP_PORT', 'MCP_HOST'] as const;
+  const HTTP_ENTRY = fileURLToPath(new URL('../../src/map-server-http.ts', import.meta.url));
+  const savedScript = process.argv[1];
   let originalEnv: Record<string, string | undefined>;
   let registeredHandlers: Record<string, ((...args: unknown[]) => void)[]>;
   let originalProcessOn: typeof process.on;
@@ -1745,15 +1886,16 @@ describe('MapHTTPServer – main() entrypoint', () => {
       else process.env[key] = v;
     }
 
-    // Restore process.on
+    // Restore process.on and the script path
     (process as unknown as { on: typeof process.on }).on = originalProcessOn;
+    process.argv[1] = savedScript;
 
     vi.resetModules();
     vi.restoreAllMocks();
   });
 
   /**
-   * Helper: dynamically re-import the module so its top-level `if (!NODE_ENV...) main()`
+   * Helper: dynamically re-import the module so its top-level `if (isEntryPoint(...)) main()`
    * block runs. Returns the freshly imported module namespace.
    */
   async function importFresh(): Promise<typeof import('../../src/map-server-http.js')> {
@@ -1765,8 +1907,8 @@ describe('MapHTTPServer – main() entrypoint', () => {
     return import('../../src/map-server-http.js');
   }
 
-  it('should NOT auto-invoke main() when NODE_ENV=test', async () => {
-    process.env.NODE_ENV = 'test';
+  it('should NOT auto-invoke main() when the module is imported rather than run', async () => {
+    process.argv[1] = savedScript; // the test runner, not this file
     // Spy on logger.info - if main()/logStartupConfig ran, we'd see the auth log line
     const { logger } = await import('../../src/utils/logger.js');
     const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => {});
@@ -1779,8 +1921,8 @@ describe('MapHTTPServer – main() entrypoint', () => {
     expect(calls.some((m) => m.includes('Authentication: magiclane-api-key header required'))).toBe(false);
   });
 
-  it('should invoke main() and register process signal/error handlers when NODE_ENV is unset', async () => {
-    delete process.env.NODE_ENV;
+  it('should invoke main() and register process signal/error handlers when the module is the script Node was started with', async () => {
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file
     process.env.MCP_PORT = '0';
     process.env.MCP_HOST = '127.0.0.1';
 
@@ -1809,7 +1951,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('should fall back to default port 3000 and host 127.0.0.1 when env vars are missing', async () => {
-    process.env.NODE_ENV = 'test';
+    process.argv[1] = savedScript; // the test runner, not this file
     delete process.env.MCP_PORT;
     delete process.env.MCP_HTTP_PORT;
     delete process.env.MCP_HOST;
@@ -1831,7 +1973,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('should use MCP_HTTP_PORT as fallback when MCP_PORT is unset', async () => {
-    process.env.NODE_ENV = 'test';
+    process.argv[1] = savedScript; // the test runner, not this file
     delete process.env.MCP_PORT;
     process.env.MCP_HTTP_PORT = '4242';
 
@@ -1850,7 +1992,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('SIGINT handler should invoke server.shutdown()', async () => {
-    delete process.env.NODE_ENV;
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file
     process.env.MCP_PORT = '0';
 
     const shutdownSpy = vi.fn().mockResolvedValue(undefined);
@@ -1868,7 +2010,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('SIGTERM handler should invoke server.shutdown()', async () => {
-    delete process.env.NODE_ENV;
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file
     process.env.MCP_PORT = '0';
 
     const shutdownSpy = vi.fn().mockResolvedValue(undefined);
@@ -1886,7 +2028,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('uncaughtException handler should log the error and call shutdown()', async () => {
-    delete process.env.NODE_ENV;
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file
     process.env.MCP_PORT = '0';
 
     const { logger } = await import('../../src/utils/logger.js');
@@ -1909,7 +2051,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('unhandledRejection handler should log the reason and call shutdown()', async () => {
-    delete process.env.NODE_ENV;
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file
     process.env.MCP_PORT = '0';
 
     const { logger } = await import('../../src/utils/logger.js');
@@ -1934,7 +2076,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('should call process.exit(1) when main() throws', async () => {
-    process.env.NODE_ENV = 'test';
+    process.argv[1] = savedScript; // the test runner, not this file
     process.env.MCP_PORT = '0';
 
     const { logger } = await import('../../src/utils/logger.js');
@@ -1957,7 +2099,7 @@ describe('MapHTTPServer – main() entrypoint', () => {
   });
 
   it('should run the module-level catch (log fatal error + exit 1) when main() rejects', async () => {
-    delete process.env.NODE_ENV; // enable the top-level auto-start branch
+    process.argv[1] = HTTP_ENTRY; // as if Node had been started with this file // enable the top-level auto-start branch
     process.env.MCP_PORT = '70000'; // out of range -> app.listen() throws -> start() rejects -> main() rejects
     process.env.MCP_HOST = '127.0.0.1';
 
@@ -1975,5 +2117,200 @@ describe('MapHTTPServer – main() entrypoint', () => {
     }
 
     expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+});
+
+// ──────────────────────────────────────────────────────────────
+// MapHTTPServer – error responses carry no internal detail
+// ──────────────────────────────────────────────────────────────
+describe('MapHTTPServer – error responses', () => {
+  let server: MapHTTPServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    server = new MapHTTPServer(0, '127.0.0.1');
+    await server.start();
+    baseUrl = getBaseUrl(server);
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
+  });
+
+  const postRaw = (body: string, headers: Record<string, string> = {}) =>
+    fetch(`${baseUrl}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body });
+
+  it('does not advertise Express in an X-Powered-By header', async () => {
+    const response = await fetch(`${baseUrl}/health`);
+    expect(response.headers.get('x-powered-by')).toBeNull();
+  });
+
+  it('refuses a malformed body from a caller without a key before parsing it', async () => {
+    const response = await postRaw('{bad');
+
+    expect(response.status).toBe(401);
+    const body = (await response.json()) as any;
+    expect(body.error.message).toContain('Unauthorized');
+    expect(body.id).toBeNull();
+  });
+
+  it('answers a malformed body with a JSON-RPC parse error and no stack trace or paths', async () => {
+    const response = await postRaw('{bad', { 'magiclane-api-key': 'test-api-key-123' });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    const text = await response.text();
+    expect(text).not.toMatch(/SyntaxError|node_modules|\bat \w/);
+    expect(JSON.parse(text)).toEqual({
+      jsonrpc: '2.0',
+      error: { code: -32700, message: 'Parse error: the request body is not valid JSON' },
+      id: null,
+    });
+  });
+
+  describe('handleError (direct invocation)', () => {
+    type ErrorHost = { handleError(err: unknown, req: unknown, res: unknown, next: unknown): void };
+    const res = (headersSent = false) => ({
+      headersSent,
+      status: vi.fn().mockReturnThis(),
+      json: vi.fn(),
+      end: vi.fn(),
+    });
+    const call = (err: unknown, r: ReturnType<typeof res>) =>
+      (server as unknown as ErrorHost).handleError(err, { mcpRequestId: 'r1' }, r, vi.fn());
+
+    it('maps a body over the size limit to 413', () => {
+      const r = res();
+      call(Object.assign(new Error('request entity too large'), { type: 'entity.too.large' }), r);
+      expect(r.status).toHaveBeenCalledWith(413);
+      expect(r.json.mock.calls[0][0].error.code).toBe(-32600);
+    });
+
+    it('maps any other error, Error or not, to a generic 500', () => {
+      for (const err of [new Error('/secret/path exploded'), 'plain string', null]) {
+        const r = res();
+        call(err, r);
+        expect(r.status).toHaveBeenCalledWith(500);
+        expect(r.json).toHaveBeenCalledWith({
+          jsonrpc: '2.0',
+          error: { code: -32603, message: 'An internal server error occurred.' },
+          id: null,
+        });
+      }
+    });
+
+    it('only ends the response when headers were already sent', () => {
+      const r = res(true);
+      call(new Error('late failure'), r);
+      expect(r.end).toHaveBeenCalled();
+      expect(r.status).not.toHaveBeenCalled();
+    });
+  });
+});
+
+// ──────────────────────────────────────────────────────────────
+// MapHTTPServer – trusted proxies (TRUST_PROXY)
+// ──────────────────────────────────────────────────────────────
+describe('parseTrustProxy', () => {
+  it('trusts no proxy when unset, empty, false or 0', () => {
+    for (const value of [undefined, '', '  ', 'false', 'FALSE', '0']) expect(parseTrustProxy(value)).toBeUndefined();
+  });
+
+  it('reads a whole number as a hop count and anything else as a list', () => {
+    expect(parseTrustProxy('1')).toBe(1);
+    expect(parseTrustProxy(' 2 ')).toBe(2);
+    expect(parseTrustProxy('loopback, 10.0.0.0/8,,')).toEqual(['loopback', '10.0.0.0/8']);
+  });
+
+  it('refuses true, which would let any client choose its own address', () => {
+    expect(() => parseTrustProxy('true')).toThrow(/number of proxies/);
+    expect(() => parseTrustProxy('True')).toThrow();
+  });
+});
+
+describe('MapHTTPServer – rate limit behind a trusted proxy', () => {
+  const saved = { ...process.env };
+  let server: MapHTTPServer;
+  let baseUrl: string;
+
+  beforeAll(async () => {
+    process.env.TRUST_PROXY = '1';
+    process.env.RATE_LIMIT_MAX = '1';
+    server = new MapHTTPServer(0, '127.0.0.1');
+    await server.start();
+    baseUrl = getBaseUrl(server);
+  });
+
+  afterAll(async () => {
+    for (const key of ['TRUST_PROXY', 'RATE_LIMIT_MAX']) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
+  });
+
+  const get = (forwardedFor: string) =>
+    fetch(`${baseUrl}/mcp`, { method: 'GET', headers: { 'X-Forwarded-For': forwardedFor } });
+
+  it('applies the trust proxy setting to the app', () => {
+    expect(server.getApp().get('trust proxy')).toBe(1);
+  });
+
+  it('counts each client behind the proxy separately', async () => {
+    expect((await get('203.0.113.1')).status).not.toBe(429);
+    expect((await get('203.0.113.2')).status).not.toBe(429);
+    expect((await get('203.0.113.1')).status).toBe(429);
+  });
+
+  it('logs which proxies are trusted', () => {
+    const info = vi.spyOn(logger, 'info');
+    new MapHTTPServer(0, '127.0.0.1');
+    expect(info).toHaveBeenCalledWith('Trusted proxies: 1');
+    info.mockRestore();
+  });
+});
+
+describe('MapHTTPServer – rate limit on /metrics', () => {
+  const saved = { ...process.env };
+  let server: MapHTTPServer;
+  let baseUrl: string;
+  const VALID_KEY = 'test-api-key-123';
+
+  beforeAll(async () => {
+    process.env.RATE_LIMIT_MAX = '2';
+    server = new MapHTTPServer(0, '127.0.0.1');
+    await server.start();
+    baseUrl = getBaseUrl(server);
+  });
+
+  afterAll(async () => {
+    if (saved.RATE_LIMIT_MAX === undefined) delete process.env.RATE_LIMIT_MAX;
+    else process.env.RATE_LIMIT_MAX = saved.RATE_LIMIT_MAX;
+    await new Promise<void>((resolve) => server.getHTTPServer()!.close(() => resolve()));
+  });
+
+  const scrape = (key: string) => fetch(`${baseUrl}/metrics`, { headers: { Authorization: `Bearer ${key}` } });
+
+  it('does not count scrapes with the right key', async () => {
+    for (let i = 0; i < 5; i++) {
+      const response = await scrape(VALID_KEY);
+      expect(response.status).toBe(200);
+      await response.text();
+    }
+  });
+
+  it('refuses further attempts after too many wrong keys, even with the right key', async () => {
+    expect((await scrape('wrong-key-1')).status).toBe(401);
+    expect((await scrape('wrong-key-2')).status).toBe(401);
+
+    const blocked = await scrape('wrong-key-3');
+    expect(blocked.status).toBe(429);
+    expect(await blocked.json()).toMatchObject({ error: { message: 'Too many requests. Please try again later.' } });
+    expect((await scrape(VALID_KEY)).status).toBe(429);
+  });
+
+  it('keeps its count apart from /mcp', async () => {
+    const response = await fetch(`${baseUrl}/mcp`, { method: 'GET' });
+    expect(response.status).not.toBe(429);
   });
 });

@@ -4,17 +4,17 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { GeofenceTool } from '../../src/tools/geofence-tool.js';
+import { GeofenceManagerTool } from '../../src/tools/geofence-manager-tool.js';
 import * as geofenceService from '../../src/services/geofence.js';
 
 // Mock the geofence service
 vi.mock('../../src/services/geofence.js');
 
-describe('GeofenceTool', () => {
-  let tool: GeofenceTool;
+describe('GeofenceManagerTool', () => {
+  let tool: GeofenceManagerTool;
 
   beforeEach(() => {
-    tool = new GeofenceTool();
+    tool = new GeofenceManagerTool();
     vi.clearAllMocks();
   });
 
@@ -117,7 +117,7 @@ describe('GeofenceTool', () => {
           geometry: { type: 'Polygon', coordinates: [] },
         },
       ];
-      vi.mocked(geofenceService.getGeofenceAreas).mockResolvedValue(mockFeatures as any);
+      vi.mocked(geofenceService.searchGeofences).mockResolvedValue({ geofences: mockFeatures } as any);
 
       const input = {
         operation: 'read' as const,
@@ -151,7 +151,7 @@ describe('GeofenceTool', () => {
     });
 
     it('should handle service errors for list', async () => {
-      vi.mocked(geofenceService.getGeofenceAreas).mockResolvedValue({
+      vi.mocked(geofenceService.searchGeofences).mockResolvedValue({
         error: 'Geofence not found',
         status_code: 404,
       });
@@ -181,7 +181,10 @@ describe('GeofenceTool', () => {
           geometry: { type: 'Polygon', coordinates: [] },
         },
       ];
-      vi.mocked(geofenceService.getGeofenceAreas).mockResolvedValue(mockGeofences as any);
+      vi.mocked(geofenceService.searchGeofences).mockResolvedValue({
+        geofences: mockGeofences,
+        page: { page_no: 1, has_more: false },
+      } as any);
 
       const input = {
         operation: 'read' as const,
@@ -291,6 +294,7 @@ describe('GeofenceTool', () => {
       vi.mocked(geofenceService.deleteGeofence).mockResolvedValue({
         success: true,
         message: 'Deleted',
+        deleted: ['geo_123', 'geo_456'],
       });
 
       const input = {
@@ -423,6 +427,64 @@ describe('GeofenceTool', () => {
       const response = JSON.parse(result.content[0].text);
       expect(response.error).toBeDefined();
       expect(response.error).toContain('Unknown operation');
+    });
+  });
+
+  describe('unknown IDs', () => {
+    const run = async (operation: string, parameters: object): Promise<any> => {
+      const result = await (tool as any).run({ operation, parameters });
+      return JSON.parse(result.content[0].text);
+    };
+
+    it('read lists the asked IDs that were not returned', async () => {
+      vi.mocked(geofenceService.searchGeofences).mockResolvedValue({ geofences: [{ id: 'zone-1' }] } as any);
+
+      const some = await run('read', { geofence_ids: ['zone-1', 'zone-2', 'zone-3', 'zone-2'] });
+      expect(some).toMatchObject({ count: 1, not_found: ['zone-2', 'zone-3'], message: 'Not found: zone-2, zone-3' });
+
+      const all = await run('read', { geofence_ids: ['zone-1'] });
+      expect(all).not.toHaveProperty('not_found');
+      expect(all).not.toHaveProperty('message');
+
+      // A search without IDs has nothing to miss.
+      expect(await run('read', { keywords: ['premium'] })).not.toHaveProperty('not_found');
+    });
+
+    it('check_point lists the asked geofences that were not checked', async () => {
+      vi.mocked(geofenceService.checkPointsInGeofences).mockResolvedValue([
+        { geofence_id: 'zone-1', locations: [{ inside: true }] },
+      ] as any);
+      const points = [{ coordinates: { longitude: 2.35, latitude: 48.85 } }];
+
+      expect(await run('check_point', { geofence_ids: ['zone-1', 'ghost'], points })).toMatchObject({
+        not_found: ['ghost'],
+        message: 'Location check completed. Not found: ghost',
+      });
+      const all = await run('check_point', { geofence_ids: ['zone-1'], points });
+      expect(all.message).toBe('Location check completed');
+      expect(all).not.toHaveProperty('not_found');
+    });
+
+    it('delete lists the asked IDs that were not deleted, when the API says what it deleted', async () => {
+      vi.mocked(geofenceService.deleteGeofence).mockResolvedValue({
+        success: true,
+        message: 'Deleted 1 geofence(s): zone-1',
+        deleted: ['zone-1'],
+      });
+      expect(await run('delete', { geofence_ids: ['zone-1', 'ghost'] })).toMatchObject({
+        deleted_ids: ['zone-1'],
+        not_found: ['ghost'],
+        message: 'Deleted 1 geofence(s): zone-1. Not found: ghost',
+      });
+
+      vi.mocked(geofenceService.deleteGeofence).mockResolvedValue({
+        success: true,
+        message: 'Geofences deleted successfully',
+        deleted: [],
+      });
+      const unknown = await run('delete', { geofence_ids: ['zone-1', 'ghost'] });
+      expect(unknown.message).toBe('Geofences deleted successfully');
+      expect(unknown).not.toHaveProperty('not_found');
     });
   });
 });

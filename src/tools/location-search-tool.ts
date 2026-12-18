@@ -7,14 +7,15 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { BaseTool } from './base-tool.js';
 import type { SearchParameters } from '../schemas/search-parameters.js';
-import { SearchParametersSchema } from '../schemas/search-parameters.js';
+import { LocationSearchParametersSchema } from '../schemas/search-parameters.js';
+import { WaypointResultsSchema } from '../schemas/waypoints-parameters.js';
 import { getSearchContent } from '../services/search.js';
 import { isErrorResponse } from '../types/index.js';
 
 /**
  * Location search tool - finds places and addresses
  */
-export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> {
+export class LocationSearchTool extends BaseTool<typeof LocationSearchParametersSchema, typeof WaypointResultsSchema> {
   readonly name = 'location_search';
 
   readonly description =
@@ -29,7 +30,7 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
   };
 
   constructor() {
-    super({ inputSchema: SearchParametersSchema });
+    super({ inputSchema: LocationSearchParametersSchema, outputSchema: WaypointResultsSchema });
   }
 
   async run(
@@ -41,6 +42,6 @@ export class LocationSearchTool extends BaseTool<typeof SearchParametersSchema> 
     this.log('info', `Executing ${this.name}`);
     const searchResponse = await getSearchContent(input);
     if (isErrorResponse(searchResponse)) return this.errorResponse(searchResponse);
-    return this.textResponse(searchResponse);
+    return this.structuredResponse({ results: searchResponse }, searchResponse);
   }
 }

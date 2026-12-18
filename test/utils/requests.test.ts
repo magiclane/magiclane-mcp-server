@@ -8,21 +8,28 @@ import {
   fetchApiResponse,
   fetchGetApiResponse,
   fetchImageBuffer,
-  fetchGetImageBuffer,
+  describeErrorBody,
   createErrorResponse,
   wrapError,
   handleFetchError,
 } from '../../src/utils/requests.js';
+import { API_ENDPOINTS, HTTP_CONFIG } from '../../src/config/constants.js';
 
 const mockFetch = vi.fn();
+const INITIAL_DELAY_MS = HTTP_CONFIG.RETRY.INITIAL_DELAY_MS;
 
 /** Builds a minimal fetch Response-like object returning JSON (read via text()). */
-function jsonResponse(data: unknown, init: { ok?: boolean; status?: number; statusText?: string } = {}) {
+function jsonResponse(
+  data: unknown,
+  init: { ok?: boolean; status?: number; statusText?: string; headers?: Record<string, string> } = {}
+) {
   return {
     ok: init.ok ?? true,
     status: init.status ?? 200,
     statusText: init.statusText ?? 'OK',
-    text: async () => (data === undefined || data === null ? '' : JSON.stringify(data)),
+    headers: new Headers(init.headers ?? {}),
+    text: async () =>
+      data === undefined || data === null ? '' : typeof data === 'string' ? data : JSON.stringify(data),
   };
 }
 
@@ -44,10 +51,13 @@ describe('HTTP Request Utilities (fetch)', () => {
     delete process.env.HTTP_TIMEOUT_SECONDS;
     mockFetch.mockReset();
     vi.stubGlobal('fetch', mockFetch);
+    // No real waiting between retries in these tests.
+    (HTTP_CONFIG.RETRY as { INITIAL_DELAY_MS: number }).INITIAL_DELAY_MS = 0;
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    (HTTP_CONFIG.RETRY as { INITIAL_DELAY_MS: number }).INITIAL_DELAY_MS = INITIAL_DELAY_MS;
   });
 
   describe('fetchApiResponse', () => {
@@ -240,53 +250,6 @@ describe('HTTP Request Utilities (fetch)', () => {
     });
   });
 
-  describe('fetchGetImageBuffer', () => {
-    it('should return binary data as a Uint8Array', async () => {
-      const bytes = new Uint8Array([0x1f, 0x8b, 0x00, 0x04]);
-      mockFetch.mockResolvedValue(binaryResponse(bytes));
-
-      const result = await fetchGetImageBuffer('https://api.magiclane.net/tiles/1/1/0.mvt?authToken=k');
-
-      expect(result).toBeInstanceOf(Uint8Array);
-      expect(result).toEqual(bytes);
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://api.magiclane.net/tiles/1/1/0.mvt?authToken=k',
-        expect.objectContaining({ method: 'GET' })
-      );
-    });
-
-    it('should handle non-ok responses', async () => {
-      mockFetch.mockResolvedValue(
-        binaryResponse(new Uint8Array(0), { ok: false, status: 403, statusText: 'Forbidden' })
-      );
-
-      const result = await fetchGetImageBuffer('https://api.magiclane.net/tiles/10/551/336.mvt');
-
-      expect((result as any).status_code).toBe(403);
-      expect((result as any).error).toContain('403');
-    });
-
-    it('should handle connection failures via the catch branch', async () => {
-      mockFetch.mockRejectedValue(new TypeError('fetch failed'));
-
-      const result = await fetchGetImageBuffer('https://api.magiclane.net/tiles/1/1/0.mvt?authToken=k');
-
-      expect((result as any).status_code).toBe(503);
-      expect((result as any).error).toContain('Connection to the server failed');
-    });
-
-    it('should map an aborted request to a timeout error', async () => {
-      const abort = new Error('aborted');
-      abort.name = 'AbortError';
-      mockFetch.mockRejectedValue(abort);
-
-      const result = await fetchGetImageBuffer('https://api.magiclane.net/tiles/1/1/0.mvt?authToken=k');
-
-      expect((result as any).status_code).toBe(408);
-      expect((result as any).error).toContain('timed out');
-    });
-  });
-
   // Exercises the `setTimeout(() => controller.abort())` timeout callbacks. Unlike the
   // tests above (which reject fetch immediately), these let the timer fire so the abort
   // handler actually runs, aborting the request and surfacing a 408 timeout error.
@@ -328,15 +291,6 @@ describe('HTTP Request Utilities (fetch)', () => {
       expect((result as any).error).toContain('timed out');
     });
 
-    it('fetchGetImageBuffer aborts after the default timeout elapses', async () => {
-      const promise = fetchGetImageBuffer('https://api.magiclane.net/tiles/1/1/0.mvt?authToken=k');
-      await vi.advanceTimersByTimeAsync(30000);
-      const result = await promise;
-
-      expect((result as any).status_code).toBe(408);
-      expect((result as any).error).toContain('timed out');
-    });
-
     it('fetchImageBuffer aborts after the default timeout elapses', async () => {
       const promise = fetchImageBuffer('https://render.test.com', { width: 800 });
       await vi.advanceTimersByTimeAsync(30000);
@@ -355,6 +309,149 @@ describe('HTTP Request Utilities (fetch)', () => {
 
       expect((result as any).status_code).toBe(408);
       delete process.env.HTTP_TIMEOUT_SECONDS;
+    });
+  });
+
+  describe('upstream error details', () => {
+    it('passes the API reason on with the status line', async () => {
+      mockFetch.mockResolvedValue(
+        jsonResponse(
+          { message: 'Invalid  "transport":\n bus' },
+          { ok: false, status: 422, statusText: 'Unprocessable Entity' }
+        )
+      );
+
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
+
+      expect(result).toEqual({
+        error: 'HTTP error: 422 Unprocessable Entity - Invalid "transport": bus',
+        status_code: 422,
+      });
+    });
+
+    it('describeErrorBody picks the reason from the usual JSON fields, plain text, or nothing', () => {
+      expect(describeErrorBody('{"error":"bad key"}')).toBe('bad key');
+      expect(describeErrorBody('{"Error":"Coordinates are wrong!"}')).toBe('Coordinates are wrong!');
+      expect(describeErrorBody('{"error":{"message":"nested reason"}}')).toBe('nested reason');
+      expect(describeErrorBody('{"detail":"","title":"Bad Request"}')).toBe('Bad Request');
+      expect(describeErrorBody('{"code":17}')).toBe('');
+      expect(describeErrorBody('"just a string"')).toBe('just a string');
+      expect(describeErrorBody('[1,2]')).toBe('');
+      expect(describeErrorBody('Service down for maintenance')).toBe('Service down for maintenance');
+      expect(describeErrorBody('<html><body>502</body></html>')).toBe('');
+      expect(describeErrorBody('  ')).toBe('');
+    });
+
+    it('describeErrorBody never echoes the API key and cuts long reasons', () => {
+      expect(describeErrorBody('{"message":"key test-api-key is expired"}')).toBe('key *** is expired');
+      delete process.env.MAGICLANE_API_KEY;
+      expect(describeErrorBody('{"message":"no key"}')).toBe('no key');
+      const long = describeErrorBody('x'.repeat(1000));
+      expect(long).toHaveLength(300);
+      expect(long.endsWith('…')).toBe(true);
+    });
+
+    it('keeps the bare status line when the body cannot be read', async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 400,
+        statusText: 'Bad Request',
+        headers: new Headers(),
+        text: async () => {
+          throw new Error('stream closed');
+        },
+      });
+
+      const result = await fetchApiResponse('https://api.magiclane.net/test', {});
+
+      expect(result).toEqual({ error: 'HTTP error: 400 Bad Request', status_code: 400 });
+    });
+  });
+
+  describe('retries', () => {
+    const busy = (headers?: Record<string, string>) =>
+      jsonResponse({ message: 'busy' }, { ok: false, status: 503, statusText: 'Service Unavailable', headers });
+    const refused = () => Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+
+    it('tries a lookup again after a busy answer and returns the later success', async () => {
+      mockFetch.mockResolvedValueOnce(busy()).mockResolvedValueOnce(jsonResponse({ ok: 1 }));
+
+      const result = await fetchApiResponse(API_ENDPOINTS.ROUTING, {});
+
+      expect(result).toEqual({ ok: 1 });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('gives up after the attempt limit and returns the last error', async () => {
+      mockFetch.mockResolvedValue(busy());
+
+      const result = await fetchGetApiResponse(`${API_ENDPOINTS.FLEET_MANAGEMENT.STATUS}/1`);
+
+      expect((result as any).status_code).toBe(503);
+      expect(mockFetch).toHaveBeenCalledTimes(HTTP_CONFIG.RETRY.MAX_ATTEMPTS);
+    });
+
+    it('does not retry an error that is not temporary (400, 500) or a timeout', async () => {
+      for (const status of [400, 500]) {
+        mockFetch.mockReset().mockResolvedValue(jsonResponse(null, { ok: false, status, statusText: 'x' }));
+        await fetchApiResponse(API_ENDPOINTS.SEARCH, {});
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      }
+      const abort = Object.assign(new Error('aborted'), { name: 'AbortError' });
+      mockFetch.mockReset().mockRejectedValue(abort);
+      await fetchApiResponse(API_ENDPOINTS.SEARCH, {});
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('repeats a request that changes data only when it certainly never reached the server', async () => {
+      mockFetch.mockResolvedValue(busy());
+      await fetchApiResponse(API_ENDPOINTS.GEOFENCE.ADD_AREA, {});
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      mockFetch.mockReset().mockRejectedValue(new TypeError('fetch failed'));
+      await fetchApiResponse(API_ENDPOINTS.GEOFENCE.UPDATE_AREA, {});
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+
+      mockFetch
+        .mockReset()
+        .mockRejectedValueOnce(refused())
+        .mockResolvedValueOnce(jsonResponse({ id: 'g1' }));
+      expect(await fetchApiResponse(API_ENDPOINTS.FLEET_MANAGEMENT.OPTIMIZE, {})).toEqual({ id: 'g1' });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries image requests too', async () => {
+      const bytes = new Uint8Array([1, 2, 3]);
+      mockFetch.mockRejectedValueOnce(refused()).mockResolvedValueOnce(binaryResponse(bytes));
+
+      expect(await fetchImageBuffer(API_ENDPOINTS.MAP_RENDER, {})).toEqual(bytes);
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('waits as long as Retry-After asks, up to the cap', async () => {
+      vi.useFakeTimers();
+      try {
+        mockFetch.mockResolvedValueOnce(busy({ 'Retry-After': '3' })).mockResolvedValueOnce(jsonResponse({ ok: 1 }));
+        const first = fetchApiResponse(API_ENDPOINTS.ROUTING, {});
+        await vi.advanceTimersByTimeAsync(2999);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await first).toEqual({ ok: 1 });
+
+        mockFetch.mockReset();
+        mockFetch.mockResolvedValueOnce(busy({ 'Retry-After': '3600' })).mockResolvedValueOnce(jsonResponse({ ok: 2 }));
+        const second = fetchApiResponse(API_ENDPOINTS.ROUTING, {});
+        await vi.advanceTimersByTimeAsync(HTTP_CONFIG.RETRY.MAX_DELAY_MS);
+        expect(await second).toEqual({ ok: 2 });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('sends a User-Agent that names this server and its version', async () => {
+      mockFetch.mockResolvedValue(jsonResponse({}));
+      await fetchApiResponse(API_ENDPOINTS.ROUTING, {});
+      expect(mockFetch.mock.calls[0][1].headers['User-Agent']).toMatch(/^@magiclane\/mcp-server\/\d+\.\d+\.\d+/);
     });
   });
 
@@ -399,5 +496,21 @@ describe('HTTP Request Utilities (fetch)', () => {
         status_code: 500,
       });
     });
+  });
+});
+
+describe('describeErrorBody: routing API errors', () => {
+  it('gives the reason and the details of a routing error', async () => {
+    const { describeErrorBody } = await import('../../src/utils/requests.js');
+    const body = (error: unknown) => JSON.stringify({ info: { copyrights: ['MagicLane'] }, error });
+
+    expect(
+      describeErrorBody(
+        body({ code: -15, reason: 'Invalid input', details: 'Should define charging ports for EV routing' })
+      )
+    ).toBe('Invalid input: Should define charging ports for EV routing');
+    expect(describeErrorBody(body({ code: -47, reason: 'No charging plan reaches the destination' }))).toBe(
+      'No charging plan reaches the destination'
+    );
   });
 });

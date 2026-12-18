@@ -135,17 +135,43 @@ describe('Stop Optimization Service', () => {
     expect((result as any).status_code).toBe(503);
   });
 
-  it('should handle optimization timeout or cancellation', async () => {
-    const cancelledStatus = { ...mockStatusResponse, status: 3 }; // Cancelled
+  it('should report a cancelled optimization instead of fetching a solution', async () => {
+    const cancelledStatus = { ...mockStatusResponse, status: 3, message: 'Cancelled by the user' };
 
     vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue(mockOptimizationResponse);
     vi.spyOn(requests, 'fetchGetApiResponse')
       .mockResolvedValueOnce(cancelledStatus)
       .mockResolvedValueOnce(mockSolutionResponse);
 
-    await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
 
-    expect(requests.fetchGetApiResponse).toHaveBeenCalled();
+    expect(result).toEqual({ error: 'VRP optimization was cancelled: Cancelled by the user', status_code: 502 });
+    expect(requests.fetchGetApiResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('should report a failed optimization (status 2 with failed: true) instead of fetching a solution', async () => {
+    const failedStatus = { ...mockStatusResponse, status: 2, failed: true, message: 'No solution found' };
+
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({ ...failedStatus } as any);
+    vi.spyOn(requests, 'fetchGetApiResponse').mockResolvedValueOnce(mockSolutionResponse);
+
+    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+
+    expect(result).toEqual({ error: 'VRP optimization failed: No solution found', status_code: 502 });
+    expect(requests.fetchGetApiResponse).not.toHaveBeenCalled();
+  });
+
+  it('should report a failure without a message', async () => {
+    vi.spyOn(requests, 'fetchApiResponse').mockResolvedValue({
+      ...mockStatusResponse,
+      status: 2,
+      failed: true,
+      message: '',
+    } as any);
+
+    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, mockFixedWaypoints);
+
+    expect(result).toEqual({ error: 'VRP optimization failed', status_code: 502 });
   });
 
   it('should handle empty solution routes', async () => {
@@ -180,9 +206,12 @@ describe('Stop Optimization Service', () => {
       .mockResolvedValueOnce(mockStatusResponse)
       .mockResolvedValueOnce(mockSolutionResponse);
 
-    const result = await orderStopsViaVRPOptimization(mockFoundPOIs, waypointsWithIntermediate);
+    const pois = [...mockFoundPOIs];
+    const result = await orderStopsViaVRPOptimization(pois, waypointsWithIntermediate);
 
     expect(requests.fetchApiResponse).toHaveBeenCalled();
+    // The intermediate waypoint becomes an order without being appended to the caller's array.
+    expect(pois).toEqual(mockFoundPOIs);
     if (!('error' in result)) {
       expect(result.length).toBeGreaterThan(0);
     }

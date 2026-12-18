@@ -4,11 +4,29 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { InteractiveMapTool } from '../../src/tools/interactive-map-tool.js';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  InteractiveMapTool,
+  cspMetaFor,
+  defaultSavedMapsDir,
+  resourceUriFor,
+  saveMapCopy,
+  unsafeDirReason,
+} from '../../src/tools/interactive-map-tool.js';
 import * as extAppsServer from '@modelcontextprotocol/ext-apps/server';
 import * as interactiveMapService from '../../src/services/interactive-map.js';
 
-const RESOURCE_URI = 'ui://magiclane/interactive-map.html';
 const MIME_TYPE = 'application/vnd.mcp.app+html';
 const MOCK_API_KEY = 'test-api-key-123';
 
@@ -22,8 +40,12 @@ const MOCK_HTML = [
   "send('ui/notifications/initialized', {});",
   "send('ui/notifications/size-changed', {});",
   "if (msg.method === 'ui/notifications/tool-input') {}",
+  "if (msg.method === 'ui/notifications/tool-result') {}",
   '</script></body></html>',
 ].join('\n');
+
+// The URI carries a fingerprint of the page, so a changed page is a new resource to the host.
+const RESOURCE_URI = resourceUriFor(MOCK_HTML);
 
 const VALID_INPUT = {
   zoom: 14,
@@ -56,9 +78,9 @@ vi.mock('../../src/config/env.js', () => ({
   },
 }));
 
-// Mock getInteractiveMapHtml to avoid real API calls during tests
+// Mock the static template builder so tests don't build the full ~90KB document
 vi.mock('../../src/apps/interactive-map-html.js', () => ({
-  getInteractiveMapHtml: vi.fn(),
+  getInteractiveMapTemplate: vi.fn(),
 }));
 
 // Mock search service so location resolution doesn't make real API calls
@@ -68,7 +90,7 @@ vi.mock('../../src/services/search.js', () => ({
   getLocation: vi.fn(),
 }));
 
-import { getInteractiveMapHtml } from '../../src/apps/interactive-map-html.js';
+import { getInteractiveMapTemplate } from '../../src/apps/interactive-map-html.js';
 import * as search from '../../src/services/search.js';
 
 /** Helper: call installTo and return the registered resource + tool handlers */
@@ -90,7 +112,7 @@ describe('InteractiveMapTool', () => {
   beforeEach(() => {
     tool = new InteractiveMapTool();
     vi.clearAllMocks();
-    vi.mocked(getInteractiveMapHtml).mockReturnValue(MOCK_HTML);
+    vi.mocked(getInteractiveMapTemplate).mockReturnValue(MOCK_HTML);
     vi.mocked(search.getCoordinateLocation).mockResolvedValue([2.3522, 48.8566] as any);
     vi.mocked(search.getLocation).mockResolvedValue({ name: 'Test Location', coordinates: [2.3522, 48.8566] } as any);
   });
@@ -177,25 +199,36 @@ describe('InteractiveMapTool', () => {
   // ── HTML resource handler ────────────────────────────────────────────────
 
   describe('resource handler', () => {
-    it('should return HTML with the API key embedded in the tile URL', async () => {
-      const { resourceHandler, toolHandler } = installAndGetHandlers(tool);
-      await toolHandler(VALID_INPUT);
+    it('should serve the static template (API key embedded) without any prior tool call', async () => {
+      // The resource is static: resources/read must return the full template even before
+      // the tool is ever called (the bug this fixes returned an empty document here).
+      const { resourceHandler } = installAndGetHandlers(tool);
       const result = await resourceHandler({} as any);
 
       expect(result.contents[0].text).toContain(MOCK_API_KEY);
     });
 
-    it('should include the MagicLane tile endpoint in the HTML', async () => {
+    it('should embed the latest call overlay in the resource for hosts without tool-result delivery', async () => {
       const { resourceHandler, toolHandler } = installAndGetHandlers(tool);
+      await resourceHandler({} as any);
+      expect(vi.mocked(getInteractiveMapTemplate)).toHaveBeenLastCalledWith(null);
+
       await toolHandler(VALID_INPUT);
+      await resourceHandler({} as any);
+      expect(vi.mocked(getInteractiveMapTemplate)).toHaveBeenLastCalledWith(
+        expect.objectContaining({ center: [2.3522, 48.8566], zoom: 14 })
+      );
+    });
+
+    it('should include the MagicLane tile endpoint in the HTML', async () => {
+      const { resourceHandler } = installAndGetHandlers(tool);
       const result = await resourceHandler({} as any);
 
       expect(result.contents[0].text).toContain('api.magiclane.net/api/v1/tiles');
     });
 
     it('should include MapLibre GL JS in the HTML', async () => {
-      const { resourceHandler, toolHandler } = installAndGetHandlers(tool);
-      await toolHandler(VALID_INPUT);
+      const { resourceHandler } = installAndGetHandlers(tool);
       const result = await resourceHandler({} as any);
 
       expect(result.contents[0].text).toContain('maplibre-gl');
@@ -224,6 +257,19 @@ describe('InteractiveMapTool', () => {
       expect(csp.connectDomains).toContain('https://api.magiclane.net');
     });
 
+    it('should give a changed page a different resource URI (hosts cache the page per URI)', () => {
+      expect(RESOURCE_URI).toMatch(/^ui:\/\/magiclane\/interactive-map-[0-9a-f]{10}\.html$/);
+      expect(resourceUriFor(MOCK_HTML)).toBe(RESOURCE_URI);
+      expect(resourceUriFor(MOCK_HTML + ' ')).not.toBe(RESOURCE_URI);
+    });
+
+    it('should add a blob: source for VS Code only (its CSP otherwise blocks the map worker)', () => {
+      expect(cspMetaFor('Visual Studio Code').ui.csp.resourceDomains).toContain('blob:');
+      expect(cspMetaFor('Visual Studio Code - Insiders').ui.csp.resourceDomains).toContain('blob:');
+      expect(cspMetaFor('claude-ai').ui.csp.resourceDomains).not.toContain('blob:');
+      expect(cspMetaFor(undefined).ui.csp.resourceDomains).not.toContain('blob:');
+    });
+
     it('should include unpkg CDN in CSP resourceDomains for MapLibre', async () => {
       const { resourceHandler } = installAndGetHandlers(tool);
       const result = await resourceHandler({} as any);
@@ -233,8 +279,7 @@ describe('InteractiveMapTool', () => {
     });
 
     it('should include correct MCP Apps protocol method names in the HTML', async () => {
-      const { resourceHandler, toolHandler } = installAndGetHandlers(tool);
-      await toolHandler(VALID_INPUT);
+      const { resourceHandler } = installAndGetHandlers(tool);
       const result = await resourceHandler({} as any);
       const html = result.contents[0].text;
 
@@ -242,17 +287,270 @@ describe('InteractiveMapTool', () => {
       expect(html).toContain('ui/notifications/initialized');
       expect(html).toContain('ui/notifications/size-changed');
       expect(html).toContain('ui/notifications/tool-input');
+      // Overlay data is now delivered via tool-result, so the widget must listen for it.
+      expect(html).toContain('ui/notifications/tool-result');
     });
   });
 
   // ── run() ────────────────────────────────────────────────────────────────
 
   describe('run', () => {
-    it('should return a text response', async () => {
+    it('should return a text response and no resource content block', async () => {
       const result = await (tool as any).run(VALID_INPUT);
 
-      expect(result.content).toHaveLength(2);
+      // The per-call HTML is no longer returned inline; the widget reads the static
+      // resource and receives data via structuredContent instead.
+      expect(result.content).toHaveLength(1);
       expect(result.content[0].type).toBe('text');
+      expect(result.content.some((c: any) => c.type === 'resource')).toBe(false);
+    });
+
+    it('should save a standalone copy and name it in the result when asked to', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'ml-maps-test-'));
+      process.env.MAGICLANE_MAP_EXPORT_DIR = dir;
+      try {
+        const saving = new InteractiveMapTool({ saveHtmlCopy: true });
+        const result = await (saving as any).run(VALID_INPUT);
+
+        const files = readdirSync(dir);
+        expect(files).toHaveLength(1);
+        expect(readFileSync(join(dir, files[0]), 'utf8')).toBe(MOCK_HTML);
+        const note = result.content[result.content.length - 1].text;
+        expect(note).toContain(join(dir, files[0]));
+        expect(note).toContain('Never build another map page yourself');
+        // The map's download button names this file where the app cannot save one itself.
+        expect(result._meta['magiclane/overlay'].savedCopy).toBe(join(dir, files[0]));
+        expect(result.structuredContent).not.toHaveProperty('savedCopy');
+        // The page was built with the overlay embedded.
+        expect(vi.mocked(getInteractiveMapTemplate)).toHaveBeenLastCalledWith(
+          expect.objectContaining({ center: [2.3522, 48.8566] })
+        );
+      } finally {
+        delete process.env.MAGICLANE_MAP_EXPORT_DIR;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      ['an Error', new Error('disk full'), 'disk full'],
+      ['a non-Error value', 'read-only folder', 'read-only folder'],
+    ])('should still return the map when saving the copy fails with %s', async (_label, failure, reason) => {
+      const saving = new InteractiveMapTool({ saveHtmlCopy: true });
+      const log = vi.spyOn(saving as any, 'log');
+      // The copy is built (and written) only after the overlay is resolved.
+      vi.mocked(getInteractiveMapTemplate).mockImplementationOnce(() => {
+        throw failure;
+      });
+
+      const result = await (saving as any).run(VALID_INPUT);
+
+      expect(result.isError).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({ center: [2.3522, 48.8566] });
+      expect(result.content.some((c: any) => c.text.includes('Standalone copy'))).toBe(false);
+      expect(log).toHaveBeenCalledWith('warning', `Could not save a standalone copy of the map: ${reason}`);
+    });
+
+    it('should save into the private default folder when no export dir is set', () => {
+      const tempRoot = mkdtempSync(join(tmpdir(), 'ml-tmp-test-'));
+      // The default is the temp folder on Windows/macOS (os.tmpdir() reads TMPDIR, TEMP or TMP)
+      // and the cache folder elsewhere (XDG_CACHE_HOME); point all of them at the test folder so
+      // the user's real folders (and saved maps) are left alone.
+      const saved = { ...process.env };
+      delete process.env.MAGICLANE_MAP_EXPORT_DIR;
+      process.env.TMPDIR = process.env.TEMP = process.env.TMP = process.env.XDG_CACHE_HOME = tempRoot;
+      try {
+        const file = saveMapCopy('<html>default</html>');
+
+        expect(file.startsWith(join(tempRoot, 'magiclane-maps'))).toBe(true);
+        expect(readFileSync(file, 'utf8')).toBe('<html>default</html>');
+      } finally {
+        for (const key of ['MAGICLANE_MAP_EXPORT_DIR', 'TMPDIR', 'TEMP', 'TMP', 'XDG_CACHE_HOME']) {
+          if (saved[key] === undefined) delete process.env[key];
+          else process.env[key] = saved[key];
+        }
+        rmSync(tempRoot, { recursive: true, force: true });
+      }
+    });
+
+    it('should use the per-user temp folder on Windows and macOS and the cache folder elsewhere', () => {
+      expect(defaultSavedMapsDir('win32', {})).toBe(join(tmpdir(), 'magiclane-maps'));
+      expect(defaultSavedMapsDir('darwin', {})).toBe(join(tmpdir(), 'magiclane-maps'));
+      expect(defaultSavedMapsDir('linux', { XDG_CACHE_HOME: '/x/cache' })).toBe(join('/x/cache', 'magiclane-maps'));
+      expect(defaultSavedMapsDir('linux', {})).toBe(join(homedir(), '.cache', 'magiclane-maps'));
+      expect(defaultSavedMapsDir()).toContain('magiclane-maps');
+    });
+
+    it('should accept only a real folder that belongs to the user and that not every user can write to', () => {
+      const stats = (dir: boolean, uid: number, mode: number) => ({ isDirectory: () => dir, uid, mode });
+      expect(unsafeDirReason(stats(true, 1000, 0o40700), 1000)).toBeNull();
+      expect(unsafeDirReason(stats(true, 1000, 0o40775), 1000)).toBeNull();
+      expect(unsafeDirReason(stats(false, 1000, 0o120777), 1000)).toBe('it is not a folder (or it is a link)');
+      expect(unsafeDirReason(stats(true, 0, 0o41777), 1000)).toBe('it belongs to another user');
+      expect(unsafeDirReason(stats(true, 1000, 0o40777), 1000)).toBe('every user can write to it');
+      // No user IDs (Windows): only the folder-not-link check applies.
+      expect(unsafeDirReason(stats(true, 0, 0o40777), undefined)).toBeNull();
+    });
+
+    it('should refuse a folder that belongs to another user, and write nothing there', () => {
+      // Runs on every system, Windows included (which has no process.getuid): the server is made
+      // to run as a user ID that cannot own the test folder.
+      const dir = mkdtempSync(join(tmpdir(), 'ml-maps-test-'));
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'getuid');
+      Object.defineProperty(process, 'getuid', { value: () => 999_999, configurable: true, writable: true });
+      try {
+        expect(() => saveMapCopy('<html/>', dir)).toThrow(/belongs to another user/);
+        expect(readdirSync(dir)).toEqual([]);
+      } finally {
+        if (descriptor) Object.defineProperty(process, 'getuid', descriptor);
+        else delete (process as { getuid?: unknown }).getuid;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.skipIf(process.platform === 'win32')('should refuse a linked or world-writable folder', () => {
+      const root = mkdtempSync(join(tmpdir(), 'ml-maps-test-'));
+      try {
+        const real = join(root, 'real');
+        mkdirSync(real);
+        const link = join(root, 'link');
+        symlinkSync(real, link);
+        expect(() => saveMapCopy('<html/>', link)).toThrow(/is a link/);
+
+        chmodSync(real, 0o777);
+        expect(() => saveMapCopy('<html/>', real)).toThrow(/every user can write to it/);
+        expect(readdirSync(real)).toEqual([]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
+    it('should also prune copies saved by earlier versions (4-character suffix)', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'ml-maps-test-'));
+      try {
+        for (let i = 0; i < 22; i++) {
+          writeFileSync(join(dir, `magiclane-map-20260101-0000${String(i).padStart(2, '0')}-abcd.html`), 'old');
+        }
+        const file = saveMapCopy('<html>new</html>', dir);
+        const left = readdirSync(dir);
+        expect(left).toHaveLength(20);
+        expect(left).toContain(file.slice(dir.length + 1));
+        expect(file).toMatch(/-[0-9a-f]{8}\.html$/);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('should not save copies by default, and keep only the newest saved maps', () => {
+      const dir = mkdtempSync(join(tmpdir(), 'ml-maps-test-'));
+      try {
+        for (let i = 0; i < 23; i++) saveMapCopy(`<html>${i}</html>`, dir);
+        expect(readdirSync(dir).length).toBeLessThanOrEqual(20);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('should name the overlays that could not be drawn, for the model and in structuredContent', async () => {
+      const spy = vi.spyOn(interactiveMapService, 'resolveOverlayData').mockResolvedValueOnce({
+        center: [2.35, 48.85] as [number, number],
+        zoom: 10,
+        markers: [],
+        displayLabel: '1 route',
+        skipped: ['Overlay 2 (routing): HTTP error: 422 Unprocessable Entity'],
+      } as any);
+
+      const result = await (tool as any).run(VALID_INPUT);
+
+      expect(result.content[1].text).toBe(
+        'Not drawn (tell the user): Overlay 2 (routing): HTTP error: 422 Unprocessable Entity'
+      );
+      expect(result.structuredContent.skipped).toEqual(['Overlay 2 (routing): HTTP error: 422 Unprocessable Entity']);
+      spy.mockRestore();
+    });
+
+    it('should say that a map with a line or an area is fitted to it, and give the zoom otherwise', async () => {
+      const text = async (overlay: object): Promise<string> => {
+        const spy = vi.spyOn(interactiveMapService, 'resolveOverlayData').mockResolvedValueOnce({
+          center: [2.35, 48.85],
+          zoom: 10,
+          markers: [],
+          displayLabel: 'Map',
+          ...overlay,
+        } as any);
+        const result = await (tool as any).run(VALID_INPUT);
+        spy.mockRestore();
+        return result.content[0].text;
+      };
+      const line = [
+        [2.35, 48.85],
+        [2.36, 48.86],
+      ];
+
+      for (const overlay of [
+        { routeCoordinates: line },
+        { isochroneCoordinates: line },
+        { routes: [{ coordinates: line }] },
+        { isochrones: [{ coordinates: line }] },
+        { geofences: [{ coordinates: line }] },
+      ]) {
+        expect(await text(overlay)).toMatch(/^Map · view fitted to the drawn data\. /);
+      }
+      expect(await text({})).toMatch(/^Map · zoom: 10\. /);
+      expect(await text({ routes: [] })).toMatch(/^Map · zoom: 10\. /);
+    });
+
+    it('should deliver the overlay render data via structuredContent', async () => {
+      const spy = vi.spyOn(interactiveMapService, 'resolveOverlayData').mockResolvedValueOnce({
+        center: [2.3522, 48.8566] as [number, number],
+        zoom: 12,
+        markers: [{ coordinates: [2.3522, 48.8566], label: 'X', color: '#e53935' }],
+        displayLabel: 'X',
+      } as any);
+
+      const result = await (tool as any).run(VALID_INPUT);
+
+      expect(result.structuredContent).toMatchObject({
+        center: [2.3522, 48.8566],
+        zoom: 12,
+        displayLabel: 'X',
+      });
+      expect(result.structuredContent.markers).toHaveLength(1);
+      spy.mockRestore();
+    });
+
+    it('should keep geometry out of structuredContent and send it to the widget in _meta', async () => {
+      const routeCoordinates = [
+        [2.3522219, 48.8566144],
+        [2.3601234, 48.8612345],
+      ];
+      const spy = vi.spyOn(interactiveMapService, 'resolveOverlayData').mockResolvedValueOnce({
+        center: [2.35, 48.85] as [number, number],
+        zoom: 10,
+        routeCoordinates,
+        isochroneCoordinates: routeCoordinates,
+        routes: [{ coordinates: routeCoordinates, color: '#3d9bff', label: 'R' }],
+        isochrones: [{ coordinates: routeCoordinates, color: '#a855f7', label: 'I' }],
+        geofences: [{ coordinates: routeCoordinates, color: '#f59e0b', label: 'G' }],
+        markers: [],
+        displayLabel: 'Route',
+      } as any);
+
+      const result = await (tool as any).run(VALID_INPUT);
+
+      // What the model reads carries no geometry, however long the route is.
+      for (const key of ['routeCoordinates', 'isochroneCoordinates', 'routes', 'isochrones', 'geofences']) {
+        expect(result.structuredContent[key]).toBeUndefined();
+      }
+      expect(JSON.stringify(result.content)).not.toContain('48.85661');
+      // The widget gets everything, rounded to 5 decimals.
+      const overlay = result._meta['magiclane/overlay'];
+      expect(overlay.routeCoordinates[0]).toEqual([2.35222, 48.85661]);
+      expect(overlay.isochroneCoordinates).toHaveLength(2);
+      expect(overlay.routes[0].coordinates[1]).toEqual([2.36012, 48.86123]);
+      expect(overlay.isochrones[0].label).toBe('I');
+      expect(overlay.geofences[0].coordinates).toHaveLength(2);
+      expect(overlay.center).toEqual([2.35, 48.85]);
+      spy.mockRestore();
     });
 
     it('should include the zoom level in the response', async () => {
@@ -280,7 +578,7 @@ describe('InteractiveMapTool', () => {
         },
       });
 
-      expect(result.content).toHaveLength(2);
+      expect(result.content).toHaveLength(1);
       expect(result.content[0].type).toBe('text');
     });
 
@@ -342,7 +640,10 @@ describe('InteractiveMapTool', () => {
 
       const result = await (tool as any).run(VALID_INPUT);
 
-      expect(result.content[0].text).toBe('Interactive map · zoom: 10');
+      expect(result.content[0].text).toContain('Interactive map · zoom: 10');
+      expect(result.content[0].text).toContain('do not recreate or export it');
+      expect(result.structuredContent).toMatchObject({ center: [0, 0], zoom: 10 });
+      expect(result.structuredContent.details).toBeUndefined();
       spy.mockRestore();
     });
 
@@ -359,12 +660,16 @@ describe('InteractiveMapTool', () => {
 
       const result = await (tool as any).run(VALID_INPUT);
 
-      // content: [displayLabel text, details JSON text, resource]
-      expect(result.content).toHaveLength(3);
+      // content: [displayLabel text, details JSON text]; the map itself renders from the
+      // static resource + structuredContent, so there is no inline resource block.
+      expect(result.content).toHaveLength(2);
       expect(result.content[0].type).toBe('text');
       expect(result.content[1].type).toBe('text');
       expect(JSON.parse(result.content[1].text)).toEqual(details);
-      expect(result.content[2].type).toBe('resource');
+      expect(result.content.some((c: any) => c.type === 'resource')).toBe(false);
+      // details is already a text block for the model; it must not be duplicated here.
+      expect(result.structuredContent.details).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({ displayLabel: 'Route' });
       spy.mockRestore();
     });
   });

@@ -293,6 +293,75 @@ describe('Round Trip Service', () => {
       expect(result).toHaveProperty('waypoints');
     });
 
+    describe('notes', () => {
+      /** A loop of the given length (meters) and duration (seconds), as the API returns it. */
+      const loop = (distance: number, time: number): object => ({
+        routes: [{ waypoints: [], points: { coordinates: [[10, 50]] }, time, distance, locale: 'en' }],
+      });
+      const request = (overrides: Partial<RoundTripParameters>): RoundTripParameters => ({
+        transport: 'pedestrian',
+        type: 'shortest',
+        departure: { coordinates: { longitude: 10.0, latitude: 50.0 } },
+        range: 10000,
+        locale: 'en',
+        avoid: [],
+        profile: 'walk',
+        terrain: false,
+        departure_time: 0,
+        random_seed: 1,
+        ...overrides,
+      });
+      const notesOf = async (parameters: RoundTripParameters): Promise<string[] | undefined> =>
+        ((await getRoundTripDetails(parameters)) as { notes?: string[] }).notes;
+
+      it('reports a loop that misses the requested distance by more than 15%', async () => {
+        mockApiResponse = loop(7570, 5400);
+        expect(await notesOf(request({}))).toEqual([
+          expect.stringContaining('the loop is 7.6 km, 24% shorter than the 10.0 km asked for'),
+        ]);
+
+        mockApiResponse = loop(12000, 8000);
+        expect((await notesOf(request({})))?.[0]).toContain('12.0 km, 20% longer than the 10.0 km');
+      });
+
+      it('compares the duration for a loop asked for in time', async () => {
+        mockApiResponse = loop(19200, 71 * 60);
+        expect(await notesOf(request({ transport: 'bike', type: 'fastest', range: 5400, profile: 'city' }))).toEqual([
+          expect.stringContaining('the loop is 71.0 min, 21% shorter than the 90.0 min asked for'),
+        ]);
+      });
+
+      it('has no notes for a loop within 15% of the range', async () => {
+        mockApiResponse = loop(9000, 6500);
+        expect(await notesOf(request({}))).toBeUndefined();
+      });
+
+      it('reports a replaced type and a start resolved far from its reference location', async () => {
+        mockApiResponse = loop(15000, 3600);
+        vi.mocked(search.getLocation).mockResolvedValueOnce({
+          name: 'Central Park',
+          coordinates: [-78.83, 42.94] as Coordinates,
+          address: { city: 'Buffalo' },
+          distance: 470410,
+        } as WaypointResponse);
+
+        const notes = await notesOf(
+          request({
+            transport: 'bike',
+            type: 'scenic',
+            range: 3600,
+            profile: undefined,
+            vehicle: { profile: 'road' } as any,
+          })
+        );
+
+        expect(notes).toEqual([
+          'type "scenic" is not available for transport "bike": the route was calculated as "fastest"',
+          expect.stringContaining('the departure was resolved to "Central Park" (Buffalo), 470 km'),
+        ]);
+      });
+    });
+
     it('should return error when getRoundTripApiResponse fails', async () => {
       mockApiResponse = {
         error: 'Round trip API failed',
@@ -737,53 +806,6 @@ describe('Round Trip Service', () => {
       expect(capturedPayload.vehicle.range).toBeUndefined();
     });
 
-    it('should flatten EV vehicle.ev block (range + SoC) into the API payload', async () => {
-      let capturedPayload: any = null;
-      vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
-        capturedPayload = payload;
-        return mockRouteResponse;
-      });
-
-      const parameters: RoundTripParameters = {
-        departure: { coordinates: { longitude: 13.405, latitude: 52.52 } },
-        transport: 'car',
-        type: 'fastest',
-        range: 3600,
-        locale: 'en',
-        avoid: [],
-        profile: 'city',
-        number_of_routes: 1,
-        terrain: false,
-        departure_time: 0,
-        random_seed: 0,
-        vehicle: {
-          mass: 2100,
-          fuel: 'electric',
-          ev: {
-            range: 350000,
-            departure_soc: 0.8,
-            destination_soc: 0.2,
-            chargerArrival_soc: 0.1,
-            chargerDeparture_soc: 0.8,
-            charger_overhead: 7,
-          },
-        },
-      } as RoundTripParameters;
-
-      const result = await getRoundTripApiResponse(parameters);
-
-      expect(result).not.toHaveProperty('error');
-      expect(capturedPayload).toBeDefined();
-      expect(capturedPayload.vehicle).toBeDefined();
-      expect(capturedPayload.vehicle.fuel).toBe('electric');
-      expect(capturedPayload.vehicle.range).toBe(350000);
-      expect(capturedPayload.vehicle.departure_soc).toBe(0.8);
-      expect(capturedPayload.vehicle.destination_soc).toBe(0.2);
-      expect(capturedPayload.vehicle.chargerArrival_soc).toBe(0.1);
-      expect(capturedPayload.vehicle.chargerDeparture_soc).toBe(0.8);
-      expect(capturedPayload.vehicle.charger_overhead).toBe(7);
-    });
-
     it('should let vehicle.profile override the top-level profile in the payload', async () => {
       let capturedPayload: any = null;
       vi.spyOn(requests, 'fetchApiResponse').mockImplementationOnce(async (_url, payload: any) => {
@@ -805,7 +827,7 @@ describe('Round Trip Service', () => {
         random_seed: 0,
         vehicle: {
           profile: 'city_pedelec', // overrides top-level
-          fuel: 'electric', // required by VehicleSpecSchema
+          fuel: 'petrol', // required by the vehicle schema
         },
       } as RoundTripParameters;
 

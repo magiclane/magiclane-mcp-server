@@ -94,6 +94,16 @@ describe('RoundTripParametersSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('does not offer public transport, which the Routing API rejects for a round trip', () => {
+    const loop = { departure: { coordinates: { latitude: 52.378, longitude: 4.9 } }, range: 3600 };
+
+    expect(RoundTripParametersSchema.safeParse({ ...loop, transport: 'public' }).success).toBe(false);
+    for (const transport of ['car', 'lorry', 'truck', 'pedestrian', 'bike']) {
+      expect(RoundTripParametersSchema.safeParse({ ...loop, transport }).success, transport).toBe(true);
+    }
+    expect(RoundTripParametersSchema.shape.transport.description).toContain('not supported for round trips');
+  });
+
   it('should reject invalid transport mode', () => {
     const params = {
       departure: {
@@ -118,5 +128,22 @@ describe('RoundTripParametersSchema', () => {
 
     const result = RoundTripParametersSchema.safeParse(params);
     expect(result.success).toBe(true);
+  });
+
+  it('does not offer electric vehicles, which the Routing API rejects for round trips', () => {
+    const base = { departure: { coordinates: { longitude: 25.6, latitude: 45.64 } }, range: 3600 };
+
+    expect(RoundTripParametersSchema.safeParse({ ...base, vehicle: { fuel: 'electric' } }).success).toBe(false);
+    const parsed = RoundTripParametersSchema.parse({
+      ...base,
+      vehicle: { fuel: 'diesel', mass: 12000, ev: { batt_capacity: 60000 } },
+    });
+    expect(parsed.vehicle).toEqual({ fuel: 'diesel', mass: 12000 });
+    expect(
+      RoundTripParametersSchema.parse({ ...base, transport: 'bike', vehicle: { profile: 'city_pedelec' } }).vehicle
+    ).toEqual({
+      fuel: 'petrol',
+      profile: 'city_pedelec',
+    });
   });
 });

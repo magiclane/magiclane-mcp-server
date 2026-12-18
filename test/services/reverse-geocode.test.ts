@@ -40,11 +40,11 @@ describe('Reverse Geocode Service', () => {
         description: 'Via dei Fori Imperiali, Rome, Metropolitan City of Rome, Lazio, Italy',
         coordinates: [12.4858, 41.8919],
         address: {
-          street_name: 'Via dei Fori Imperiali',
+          'street name': 'Via dei Fori Imperiali',
           city: 'Rome',
           state: 'Lazio',
           country: 'Italy',
-          postal_code: '00186',
+          'postal code': '00186',
         },
       },
     ];
@@ -105,9 +105,9 @@ describe('Reverse Geocode Service', () => {
     expect(waypointArray.length).toBeGreaterThan(0);
   });
 
-  it('should omit circle center payload when center has no coordinates', async () => {
-    // The circle center is supplied as a `location` to resolve (no coordinates), so
-    // `if (center.coordinates)` takes its FALSE branch and no center payload is built.
+  it('should resolve a circle center given as a place name', async () => {
+    // The circle center is a `location` to resolve: it is searched first (the mocked answer
+    // gives its coordinates), then sent as the [longitude, latitude] center of the circle.
     mockApiResponse = {
       results: [
         {
@@ -141,6 +141,8 @@ describe('Reverse Geocode Service', () => {
     expect(result).not.toHaveProperty('error');
     expect(Array.isArray(result)).toBe(true);
     expect((result as WaypointResponse[]).length).toBe(1);
+    const sent = capturedCalls[capturedCalls.length - 1].payload;
+    expect(sent.in.circle).toEqual({ center: [2.3522, 48.8566], radius: 1500 });
   });
 
   it('should reverse geocode area using in parameter with bbox', async () => {
@@ -323,5 +325,104 @@ describe('Reverse Geocode Service', () => {
     expect(result).toHaveProperty('error');
     expect((result as any).error).toContain("At least one of 'coordinates', 'insideArea', or 'along' must be provided");
     expect((result as any).status_code).toBe(400);
+  });
+});
+
+describe('Reverse geocode area inputs', () => {
+  const lastPayload = () => JSON.parse(JSON.stringify(capturedCalls[capturedCalls.length - 1].payload));
+  const square = [
+    [25.585, 45.64],
+    [25.6, 45.64],
+    [25.6, 45.65],
+    [25.585, 45.65],
+  ];
+
+  beforeEach(() => {
+    capturedCalls = [];
+    mockApiResponse = { results: [{ name: 'Faculty of Letters', coordinates: [25.592481, 45.644943] }] };
+    // The suite above restores every mock when it ends, so the API mock is installed again.
+    vi.spyOn(requests, 'fetchApiResponse').mockImplementation(async (url: string, payload: any): Promise<any> => {
+      capturedCalls.push({ url, payload });
+      return mockApiResponse;
+    });
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('sends a polygon given as coordinates as { coords }', async () => {
+    const result = await getReverseGeocodeContent({
+      insideArea: { polygon: { coordinates: square } },
+      locale: 'en',
+      limit: 3,
+    });
+
+    expect(result).not.toHaveProperty('error');
+    expect(lastPayload().in).toEqual({ polygon: { coords: square } });
+  });
+
+  it('sends a polygon given as a polyline as { polyline }, and prefers the coordinates when both are given', async () => {
+    await getReverseGeocodeContent({ insideArea: { polygon: { polyline: 'encoded' } }, locale: 'en', limit: 3 });
+    expect(lastPayload().in).toEqual({ polygon: { polyline: 'encoded' } });
+
+    await getReverseGeocodeContent({
+      insideArea: { polygon: { polyline: 'encoded', coordinates: square } },
+      locale: 'en',
+      limit: 3,
+    });
+    expect(lastPayload().in).toEqual({ polygon: { coords: square } });
+  });
+
+  it('sends a circle with its center as [longitude, latitude]', async () => {
+    await getReverseGeocodeContent({
+      insideArea: { circle: { center: { coordinates: { longitude: 25.5887, latitude: 45.6427 } }, radius: 300 } },
+      locale: 'en',
+      limit: 3,
+    });
+
+    expect(lastPayload().in).toEqual({ circle: { center: [25.5887, 45.6427], radius: 300 } });
+  });
+
+  it('reports a circle center that cannot be resolved, without calling the reverse geocoder', async () => {
+    const result = await getReverseGeocodeContent({
+      insideArea: { circle: { center: {}, radius: 300 } },
+      locale: 'en',
+      limit: 3,
+    } as any);
+
+    expect(result).toMatchObject({ status_code: 400 });
+    expect((result as any).error).toContain('Unable to resolve the center of the circle');
+    expect(capturedCalls).toHaveLength(0);
+  });
+
+  it('lists a place once when the API returns it several times, and names the nameless ones', async () => {
+    const gate = { name: 'Brandenburg Gate', address: { city: 'Berlin' } };
+    mockApiResponse = {
+      results: [
+        { ...gate, coordinates: [13.377696, 52.516302], distance: 1 },
+        { ...gate, coordinates: [13.377703, 52.51627], distance: 3 },
+        { name: 'brandenburg gate ', address: { city: 'Berlin' }, coordinates: [13.3777, 52.5163], distance: 3 },
+        // Same name, but a different kind of place, another address or another spot: kept.
+        { ...gate, category: 'Tourist Information', coordinates: [13.3777, 52.5163], distance: 4 },
+        { name: 'Brandenburg Gate', coordinates: [13.3777, 52.5163], distance: 4 },
+        { ...gate, coordinates: [-80.1, 35.2], distance: 7000000 },
+        { coordinates: [13.38, 52.51], address: { 'street name': 'Pariser Platz' } },
+      ],
+    };
+
+    const result = (await getReverseGeocodeContent({
+      coordinates: { longitude: 13.3777, latitude: 52.5163 },
+      limit: 10,
+      locale: 'en',
+    })) as WaypointResponse[];
+
+    expect(result.map((place) => [place.name, place.distance])).toEqual([
+      ['Brandenburg Gate', 1],
+      ['Brandenburg Gate', 4],
+      ['Brandenburg Gate', 4],
+      ['Brandenburg Gate', 7000000],
+      ['Pariser Platz', undefined],
+    ]);
   });
 });

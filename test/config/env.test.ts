@@ -3,8 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import { decodeJwtPayload, validateApiKeyExpiration } from '../../src/config/env.js';
+
+// src/config/env.ts validates the environment as it loads, and the tests run without a .env (npm run
+// release does): a stand-in key lets this file load it. vi.hoisted runs before the import above.
+const saved = vi.hoisted(() => {
+  const values = { apiKey: process.env.MAGICLANE_API_KEY, verbose: process.env.VERBOSE };
+  process.env.MAGICLANE_API_KEY ||= 'test-key';
+  return values;
+});
+
+/** Puts a variable back as it was: an unset one is deleted, not set to the text "undefined". */
+const restore = (name: string, value: string | undefined): void => {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+};
+
+afterAll(() => restore('MAGICLANE_API_KEY', saved.apiKey));
 
 /**
  * Build a minimal JWT with a given payload (no signature verification).
@@ -98,16 +114,9 @@ describe('validateApiKeyExpiration', () => {
 });
 
 describe('config VERBOSE parsing', () => {
-  const savedApiKey = process.env.MAGICLANE_API_KEY;
-  const savedVerbose = process.env.VERBOSE;
-
   afterEach(() => {
-    process.env.MAGICLANE_API_KEY = savedApiKey;
-    if (savedVerbose === undefined) {
-      delete process.env.VERBOSE;
-    } else {
-      process.env.VERBOSE = savedVerbose;
-    }
+    restore('MAGICLANE_API_KEY', saved.apiKey);
+    restore('VERBOSE', saved.verbose);
     vi.resetModules();
   });
 

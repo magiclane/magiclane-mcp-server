@@ -9,16 +9,19 @@ import type {
   RoutingParameters,
   RoutingResponse,
   RoutingResult,
+  RouteSummary,
 } from '../schemas/routing-parameters.js';
 import { createErrorResponse, fetchApiResponse, wrapError } from '../utils/requests.js';
-import { sanitizeRoutingType } from '../utils/routing-type.js';
+import { routingTypeNote, sanitizeRoutingType } from '../utils/routing-type.js';
+import { encodePolyline } from '../utils/polyline.js';
+import { buildVehiclePayload, type VehiclePayload } from '../utils/vehicle-payload.js';
 import { getStopsAlongRouteSearch } from './search-along-route.js';
-import { getFirstSearchResult } from './search.js';
+import { farFromReferenceNote, getFirstSearchResult } from './search.js';
 import { isErrorResponse } from '../types/index.js';
 import type { ErrorResponse, RenderedFrame } from '../types/index.js';
 import { getRenderedPath } from './static-map-render.js';
 import type { Coordinates, WaypointResponse } from '../schemas/waypoints-parameters.js';
-import { API_ENDPOINTS } from '../config/constants.js';
+import { API_ENDPOINTS, ROUTING_LIMITS } from '../config/constants.js';
 import { WaypointType, type GeometryFormat } from '../types/enums.js';
 import type { z } from 'zod';
 
@@ -33,24 +36,8 @@ export interface RoutingPayload {
   geometry: z.infer<typeof GeometryFormat>;
   emergency: boolean;
   locale: string;
-  vehicle: {
-    profile?: string;
-    mass?: number;
-    speed?: number;
-    fuel?: string;
-    charger_ports?: string[];
-    height?: number;
-    length?: number;
-    width?: number;
-    axle?: number;
-    range?: number;
-    departure_soc?: number;
-    chargerArrival_soc?: number;
-    chargerDeparture_soc?: number;
-    destination_soc?: number;
-    charger_overhead?: number;
-    plate?: string;
-  };
+  sections?: string[];
+  vehicle: VehiclePayload;
 }
 
 /**
@@ -77,32 +64,17 @@ function buildRoutingPayload(
     type: safeType,
     waypoints: waypoints.map((waypoint) => waypoint.coordinates),
     avoid: parameters.avoid,
-    alternatives:
-      parameters.transport === 'public'
-        ? Math.min(parameters.number_of_routes - 1, 10)
-        : Math.min(parameters.number_of_routes - 1, 2),
+    // The API computes at most 9 alternatives for public transport and 2 for the other modes.
+    alternatives: Math.min(
+      parameters.number_of_routes - 1,
+      parameters.transport === 'public' ? ROUTING_LIMITS.MAX_PUBLIC_ALTERNATIVES : ROUTING_LIMITS.MAX_ALTERNATIVES
+    ),
     fitness: parameters.fitness_factor,
     geometry: geometryFormat,
     emergency: parameters.emergency,
     locale: parameters.locale,
-    vehicle: {
-      profile: parameters.vehicle?.profile,
-      mass: parameters.vehicle?.mass,
-      speed: parameters.vehicle?.speed,
-      fuel: parameters.vehicle?.fuel,
-      charger_ports: parameters.vehicle?.ev?.charger_ports,
-      height: parameters.vehicle?.height,
-      length: parameters.vehicle?.length,
-      width: parameters.vehicle?.width,
-      axle: parameters.vehicle?.axle,
-      range: parameters.vehicle?.ev?.range,
-      departure_soc: parameters.vehicle?.ev?.departure_soc,
-      chargerArrival_soc: parameters.vehicle?.ev?.chargerArrival_soc,
-      chargerDeparture_soc: parameters.vehicle?.ev?.chargerDeparture_soc,
-      destination_soc: parameters.vehicle?.ev?.destination_soc,
-      charger_overhead: parameters.vehicle?.ev?.charger_overhead,
-      plate: parameters.vehicle?.plate,
-    },
+    sections: parameters.sections,
+    vehicle: buildVehiclePayload(parameters.vehicle),
   };
 }
 
@@ -142,7 +114,7 @@ async function getStaticWaypoints(routingParams: RoutingParameters): Promise<Way
 
   for (const point of routingParams.intermediate_waypoints) {
     if (
-      point.type === WaypointType.Enum.along_route_poi ||
+      point.type === WaypointType.enum.along_route_poi ||
       (!point.waypoint?.coordinates && !point.waypoint?.location)
     ) {
       continue;
@@ -238,44 +210,96 @@ async function getRouteIntermediateStops(
 }
 
 /**
+ * Converts one route of the API to the summary the tools return.
+ *
+ * Distance becomes kilometers and time hours. Instructions keep the maneuver, its texts and
+ * the battery levels, without the positional fields (id stays; heading, point, street,
+ * distance, time go). The EV energy, segments (charging stops), public transport data and
+ * sections are passed on as the API gives them.
+ *
+ * A brief summary (an alternative route, or `details` other than "full") leaves out the
+ * turn-by-turn instructions and the stops of the public transport legs: they make up most
+ * of a result, and ten public transport options with all of them overflow a client's limit.
+ *
+ * With a `routeFormat` of "points" or "polyline" the route line replaces the instructions: as
+ * [longitude, latitude] pairs, or as one encoded polyline (precision 5, latitude first).
+ *
+ * @param {RouteResponse} route - One route of the routing API answer
+ * @param {boolean} brief - Leave out the instructions and the transit stops
+ * @param {string} routeFormat - "instructions" (default), "points" or "polyline"
+ * @returns {RouteSummary} The route summary
+ */
+function summarizeRoute(
+  route: RouteResponse,
+  brief = false,
+  routeFormat: RoutingParameters['route_format'] = 'instructions'
+): RouteSummary {
+  const summary: RouteSummary = {
+    distance: route.distance / 1000,
+    time: route.time / 3600,
+  };
+  if (routeFormat !== 'instructions') {
+    // Rounded to 5 decimals (about 1 m), the precision of the encoded polyline.
+    const line = (route.points?.coordinates ?? []).map((c): Coordinates => [
+      Math.round(c[0] * 1e5) / 1e5,
+      Math.round(c[1] * 1e5) / 1e5,
+    ]);
+    if (routeFormat === 'points') summary.points = line;
+    else summary.polyline = encodePolyline(line.map(([longitude, latitude]) => [latitude, longitude]));
+  } else if (!brief) {
+    summary.instructions = (route.instructions ?? []).map((instruction: Instruction) => {
+      const {
+        heading: _heading,
+        point: _point,
+        street: _street,
+        distance: _distance,
+        time: _time,
+        ...rest
+      } = instruction;
+      return rest;
+    });
+  }
+  if (route.consumedEnergy !== undefined) summary.consumedEnergy = route.consumedEnergy;
+  if (route.averageConsumption !== undefined) summary.averageConsumption = route.averageConsumption;
+  if (route.segments) summary.segments = route.segments;
+  if (route.pt) {
+    summary.pt =
+      brief && route.pt.legs ? { ...route.pt, legs: route.pt.legs.map(({ stops: _stops, ...leg }) => leg) } : route.pt;
+  }
+  if (route.sections) summary.sections = route.sections;
+  return summary;
+}
+
+/**
  * Processes route data to create a standardized route indication object.
  *
- * Transforms raw route data from the API into a more user-friendly format.
- * Converts distance from meters to kilometers and time from seconds to hours.
- * Simplifies instructions by removing technical fields (id, heading, point, street, distance, time).
+ * Transforms raw route data from the API into a more user-friendly format (see
+ * {@link summarizeRoute}), with the route's waypoints and, when the API returned them,
+ * its alternative routes. Alternatives are always brief (totals, energy, fare and legs,
+ * no turn-by-turn instructions); the main route is brief unless `details` is "full".
  *
- * @param {RoutingAPIResponse} route - Route object from the routing API
+ * @param {RouteResponse} route - The main route from the routing API
  * @param {WaypointResponse[] | [number, number][]} waypoints - Array of waypoint objects or coordinate pairs for this route
+ * @param {RouteResponse[]} alternatives - The alternative routes after the main one, if any
+ * @param {string} details - The requested level of detail; "full" includes the instructions
+ * @param {string} routeFormat - "instructions" (default), or "points" / "polyline" to return the
+ *   line of every route instead of the instructions
  * @returns {RoutingResponse} Standardized route object with instructions and metadata
  */
 export function buildRouteInstructionsSummary(
   route: RouteResponse,
-  waypoints: WaypointResponse[] | [number, number][]
+  waypoints: WaypointResponse[] | [number, number][],
+  alternatives: RouteResponse[] = [],
+  details: RoutingParameters['details'] = 'full',
+  routeFormat: RoutingParameters['route_format'] = 'instructions'
 ): RoutingResponse {
-  const routeResult: RoutingResponse = {
-    distance: route.distance / 1000,
-    time: route.time / 3600,
-    instructions: [] as Instruction[],
-    waypoints: waypoints,
+  return {
+    ...summarizeRoute(route, details !== 'full', routeFormat),
+    ...(alternatives.length > 0 && {
+      alternatives: alternatives.map((alternative) => summarizeRoute(alternative, true, routeFormat)),
+    }),
+    waypoints,
   };
-
-  if (!route.instructions || route.instructions.length === 0) {
-    return routeResult;
-  }
-
-  routeResult.instructions = route.instructions.map((instruction: Instruction) => {
-    const {
-      heading: _heading,
-      point: _point,
-      street: _street,
-      distance: _distance,
-      time: _time,
-      ...rest
-    } = instruction;
-    return rest;
-  });
-
-  return routeResult;
 }
 
 /**
@@ -313,7 +337,8 @@ export async function getRoutingApiResponse(routingParams: RoutingParameters): P
     return createErrorResponse('Unable to compute route using these input parameters.', 500);
   }
 
-  return { route: routesData.routes[0], waypoints } as RoutingResult;
+  const [route, ...alternatives] = routesData.routes;
+  return { route, waypoints, ...(alternatives.length > 0 && { alternatives }) };
 }
 
 /**
@@ -332,7 +357,54 @@ export async function getRoutingDetails(routingParams: RoutingParameters): Promi
     return result;
   }
 
-  return buildRouteInstructionsSummary(result.route, result.waypoints);
+  const summary = buildRouteInstructionsSummary(
+    result.route,
+    result.waypoints,
+    result.alternatives,
+    routingParams.details,
+    routingParams.route_format
+  );
+  const notes = routingNotes(routingParams, summary);
+  return notes.length > 0 ? { ...summary, notes } : summary;
+}
+
+/**
+ * What the caller should know about how a route was calculated, beyond the route itself.
+ *
+ * @param routingParams - The request
+ * @param summary - The route returned for it
+ * @returns Notes in plain words; empty when there is nothing to report
+ */
+function routingNotes(routingParams: RoutingParameters, summary: RoutingResponse): string[] {
+  const notes: string[] = [];
+  const vehicle = routingParams.vehicle;
+  const typeNote = routingTypeNote(
+    routingParams.type,
+    sanitizeRoutingType(routingParams.type, routingParams.transport, vehicle?.profile),
+    routingParams.transport
+  );
+  if (typeNote) notes.push(typeNote);
+
+  const ends: [string, RoutingResponse['waypoints'][number] | undefined][] = [
+    ['origin', summary.waypoints[0]],
+    ['destination', summary.waypoints[summary.waypoints.length - 1]],
+  ];
+  for (const [role, place] of ends) {
+    const farNote = place && farFromReferenceNote(role, place);
+    if (farNote) notes.push(farNote);
+  }
+
+  // Without the vehicle's DC power the API plans every stop at the AC power, 11 kW by
+  // default, also at a fast charger: hours per stop instead of minutes.
+  const charges = summary.segments?.some((segment) => segment.chargingStop !== undefined) ?? false;
+  if (charges && vehicle?.ev && vehicle.ev.dc_max_power === undefined) {
+    notes.push(
+      'vehicle.ev.dc_max_power was not given, so the charging stops are planned at the AC charge power ' +
+        '(ac_max_power, 11 kW by default) even at fast chargers: give dc_max_power (in watts) for realistic ' +
+        'charging and arrival times'
+    );
+  }
+  return notes;
 }
 
 /**
@@ -394,6 +466,12 @@ export async function getRoutingFrame(
     return image;
   }
 
-  const info = buildRouteInstructionsSummary(result.route, result.waypoints);
+  const info = buildRouteInstructionsSummary(
+    result.route,
+    result.waypoints,
+    result.alternatives,
+    undefined,
+    routingParams.route_format
+  );
   return { image, info };
 }

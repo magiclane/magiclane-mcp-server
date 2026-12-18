@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
 import { IsochroneParametersSchema } from '../../src/schemas/isochrone-parameters.js';
 
 describe('Isochrone Parameters Schema', () => {
@@ -157,5 +158,80 @@ describe('Isochrone Parameters Schema', () => {
       expect(result.data.departure.location?.reference_location.coordinates?.longitude).toBe(2.3522);
       expect(result.data.departure.location?.reference_location.coordinates?.latitude).toBe(48.8566);
     }
+  });
+
+  it('drops the routing-only vehicle fields the Isochrones API rejects', () => {
+    const result = IsochroneParametersSchema.safeParse({
+      transport: 'car',
+      departure: { coordinates: { longitude: 2.35, latitude: 48.85 } },
+      ranges: [3600],
+      vehicle: {
+        fuel: 'electric',
+        plate: 'B-123-ABC',
+        ev: {
+          range: 350000,
+          departure_soc: 0.8,
+          destination_soc: 0.2,
+          chargerArrival_soc: 0.1,
+          chargerDeparture_soc: 0.8,
+          charger_overhead: 7,
+          charger_ports: ['ccs2'],
+        },
+      },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.vehicle).not.toHaveProperty('plate');
+    expect(result.data?.vehicle?.ev).toEqual({ range: 350000, departure_soc: 0.8, destination_soc: 0.2 });
+  });
+
+  it('does not list the routing-only vehicle fields in the JSON schema', () => {
+    const json = JSON.stringify(z.toJSONSchema(IsochroneParametersSchema, { io: 'input' }));
+
+    for (const field of ['plate', 'chargerArrival_soc', 'chargerDeparture_soc', 'charger_overhead', 'charger_ports']) {
+      expect(json).not.toContain(`"${field}"`);
+    }
+    expect(json).toContain('"destination_soc"');
+  });
+
+  it('rejects public transport, which the Isochrones API does not support', () => {
+    const result = IsochroneParametersSchema.safeParse({
+      transport: 'public',
+      departure: { coordinates: { longitude: 2.35, latitude: 48.85 } },
+      ranges: [600],
+    });
+
+    expect(result.success).toBe(false);
+  });
+
+  it('accepts an electric energy isochrone with consumption and no range', () => {
+    const result = IsochroneParametersSchema.safeParse({
+      transport: 'car',
+      type: 'economic',
+      departure: { coordinates: { longitude: 5.12, latitude: 52.09 } },
+      ranges: [5000, 10000],
+      vehicle: { fuel: 'electric', ev: { batt_capacity: 78000, consumption: 154, departure_soc: 0.8 } },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data?.vehicle?.ev).toEqual({ batt_capacity: 78000, consumption: 154, departure_soc: 0.8 });
+  });
+
+  it('accepts the isochrone options and checks their bounds', () => {
+    const params = {
+      transport: 'bike',
+      departure: { coordinates: { longitude: 2.35, latitude: 48.85 } },
+      ranges: [600],
+      profile: 'road',
+      fitness_factor: 0.7,
+      emergency: false,
+      avoid_geofence_areas: ['token-a'],
+      avoid_geofence_anti_areas: ['token-b'],
+      unreliable_maneuver_penalty: 0.2,
+    };
+
+    expect(IsochroneParametersSchema.safeParse(params).success).toBe(true);
+    expect(IsochroneParametersSchema.safeParse({ ...params, fitness_factor: 1.5 }).success).toBe(false);
+    expect(IsochroneParametersSchema.safeParse({ ...params, unreliable_maneuver_penalty: -0.1 }).success).toBe(false);
   });
 });

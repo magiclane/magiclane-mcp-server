@@ -195,9 +195,11 @@ export interface StopOptimizationResponse {
   id: number;
   /** Solution identifier for the optimization */
   solutionId: number;
-  /** Operation status code (0=created, 1=pending, 2=completed, 3=cancelled) */
+  /** Operation status code (0=created, 1=pending, 2=finished, 3=cancelled) */
   status: number;
-  /** Status message describing current operation state */
+  /** Since API 1.4.0: true when the request finished (status 2) with an error */
+  failed?: boolean;
+  /** Status message describing current operation state; the reason when the request failed */
   message: string;
   /** Unix timestamp when operation was created */
   creationTimestamp: number;
